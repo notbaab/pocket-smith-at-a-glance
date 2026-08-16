@@ -1,0 +1,22 @@
+listen: "127.0.0.1:8080"           # or an explicit LAN IP; never 0.0.0.0
+key_file: "./secrets/pocketsmith_key"
+db_path: "./data/psdash.db"
+refresh: "30m"
+timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
+
+savings_accounts:
+  - id: 12345
+    label: "Emergency fund"
+    goal: 15000                    # optional; omit to hide the goal bar
+  - id: 67890
+    label: "House deposit"
+    goal: 60000
+
+budgets:
+  hide_categories: []              # optional category IDs to omit from display
+  hide_zero_forecast: true         # skip categories with no budget set
+  hide_transfers: true
+
+retention:
+  budget_cache_days: 90            # render-cache tables only; 0 disables pruning.
+                                   # balance_samples is never pruned.
