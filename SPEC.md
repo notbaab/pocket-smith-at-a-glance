@@ -159,12 +159,6 @@ retention:
   in the process environment or a `ps` listing.
 - Relative paths resolve against the config file's directory, not the working
   directory. Create `db_path`'s parent directory if missing.
-- **`db_path` must not live in a directory managed by a file-sync client** (Dropbox,
-  iCloud Drive, Google Drive) or on a network filesystem. WAL mode requires real shared
-  memory and assumes nothing else rewrites the files; a sync client can replace the
-  `.db` or remove the `-wal` underneath a running process, which corrupts it. For local
-  development inside a synced repo, exclude the directory from syncing —
-  `xattr -w com.dropbox.ignored 1 data` on macOS — rather than relying on luck.
 - Fail fast with a clear message on: unreadable key file, unparseable config, invalid
   timezone, invalid `refresh` duration, empty `savings_accounts`, `listen` of
   `0.0.0.0` without the override flag.
