@@ -1,8 +1,13 @@
 package store
 
 import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestOpenMigrates(t *testing.T) {
@@ -22,5 +27,252 @@ func TestOpenMigrates(t *testing.T) {
 	}
 	if err := s2.Close(); err != nil {
 		t.Fatalf("second Close() error = %v", err)
+	}
+}
+
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "t.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func samplePoll(trigger string, checkingBalance int64) PollResult {
+	now := time.Now().UTC()
+	return PollResult{
+		StartedAt:    now,
+		FinishedAt:   now,
+		Trigger:      trigger,
+		UserID:       1,
+		BaseCurrency: "NZD",
+		Accounts: []AccountRow{
+			{ID: 1, Title: "Checking", Type: "transaction", Currency: "NZD"},
+			{ID: 2, Title: "Savings USD", Type: "transaction", Currency: "USD"},
+		},
+		Categories: []CategoryRow{
+			{ID: 10, Title: "Groceries", IsTransfer: false},
+			{ID: 11, Title: "Salary", IsTransfer: false},
+			{ID: 12, Title: "Transfer", IsTransfer: true},
+		},
+		Balances: []BalanceRow{
+			{AccountID: 1, Balance: checkingBalance, BalanceInBase: checkingBalance, ExchangeRate: 1.0,
+				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{Int64: 500, Valid: true}},
+			{AccountID: 2, Balance: 50000, BalanceInBase: 75000, ExchangeRate: 1.5,
+				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{}},
+		},
+		Budgets: []BudgetRow{
+			{CategoryID: 10, Kind: "expense", Actual: 20000, Forecast: 30000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+			{CategoryID: 11, Kind: "income", Actual: 500000, Forecast: 500000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+			{CategoryID: 12, Kind: "expense", Actual: 1000, Forecast: 0, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+		},
+		Summary: &SummaryRow{
+			IncomeActual: 500000, IncomeForecast: 500000,
+			ExpenseActual: 21000, ExpenseForecast: 30000,
+			PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31",
+		},
+	}
+}
+
+func TestRecordPollRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	pollID, err := s.RecordPoll(ctx, samplePoll("startup", 100000))
+	if err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	snap, err := s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if !snap.HasData {
+		t.Fatal("HasData = false, want true")
+	}
+	if snap.PollID != pollID {
+		t.Errorf("PollID = %d, want %d", snap.PollID, pollID)
+	}
+	if snap.BaseCurrency != "NZD" {
+		t.Errorf("BaseCurrency = %q, want NZD", snap.BaseCurrency)
+	}
+	if len(snap.Accounts) != 2 {
+		t.Fatalf("len(Accounts) = %d, want 2", len(snap.Accounts))
+	}
+
+	var nzd, usd *AccountBalance
+	for i := range snap.Accounts {
+		switch snap.Accounts[i].AccountID {
+		case 1:
+			nzd = &snap.Accounts[i]
+		case 2:
+			usd = &snap.Accounts[i]
+		}
+	}
+	if nzd == nil || usd == nil {
+		t.Fatalf("expected accounts 1 and 2, got %+v", snap.Accounts)
+	}
+	if nzd.Balance != 100000 || nzd.ExchangeRate != 1.0 {
+		t.Errorf("nzd account = %+v", nzd)
+	}
+	if !nzd.MTDDelta.Valid || nzd.MTDDelta.Int64 != 500 {
+		t.Errorf("nzd MTDDelta = %+v, want valid 500", nzd.MTDDelta)
+	}
+	if usd.ExchangeRate != 1.5 {
+		t.Errorf("usd ExchangeRate = %v, want 1.5", usd.ExchangeRate)
+	}
+	if usd.MTDDelta.Valid {
+		t.Errorf("usd MTDDelta.Valid = true, want false")
+	}
+
+	if len(snap.Budgets) != 3 {
+		t.Errorf("len(Budgets) = %d, want 3", len(snap.Budgets))
+	}
+	if snap.Summary == nil {
+		t.Fatal("Summary = nil, want non-nil")
+	}
+	if snap.Summary.IncomeActual != 500000 || snap.Summary.ExpenseActual != 21000 {
+		t.Errorf("Summary = %+v", snap.Summary)
+	}
+}
+
+func countRows(t *testing.T, s *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM %s", table)).Scan(&n); err != nil {
+		t.Fatalf("count %s: %v", table, err)
+	}
+	return n
+}
+
+func TestFailedPollWritesOnlyPollRow(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	goodPollID, err := s.RecordPoll(ctx, samplePoll("startup", 100000))
+	if err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	tables := []string{"polls", "accounts", "balance_samples", "categories", "budget_samples", "summary_samples"}
+	before := make(map[string]int)
+	for _, tbl := range tables {
+		before[tbl] = countRows(t, s, tbl)
+	}
+
+	failed := PollResult{
+		StartedAt:  time.Now().UTC(),
+		FinishedAt: time.Now().UTC(),
+		Trigger:    "ticker",
+		Err:        errors.New("boom"),
+	}
+	if _, err := s.RecordPoll(ctx, failed); err != nil {
+		t.Fatalf("RecordPoll(failed) error = %v", err)
+	}
+
+	for _, tbl := range tables {
+		after := countRows(t, s, tbl)
+		if tbl == "polls" {
+			if after != before[tbl]+1 {
+				t.Errorf("polls count = %d, want %d", after, before[tbl]+1)
+			}
+			continue
+		}
+		if after != before[tbl] {
+			t.Errorf("%s count changed: before %d, after %d", tbl, before[tbl], after)
+		}
+	}
+
+	snap, err := s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if snap.PollID != goodPollID {
+		t.Errorf("PollID = %d, want previous successful poll %d", snap.PollID, goodPollID)
+	}
+}
+
+func TestTwoPollsBothRetained(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("RecordPoll() 1 error = %v", err)
+	}
+	secondPollID, err := s.RecordPoll(ctx, samplePoll("ticker", 200000))
+	if err != nil {
+		t.Fatalf("RecordPoll() 2 error = %v", err)
+	}
+
+	n := countRows(t, s, "balance_samples")
+	if n != 2*2 {
+		t.Errorf("balance_samples count = %d, want %d", n, 2*2)
+	}
+
+	snap, err := s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if snap.PollID != secondPollID {
+		t.Errorf("PollID = %d, want %d", snap.PollID, secondPollID)
+	}
+	for _, a := range snap.Accounts {
+		if a.AccountID == 1 && a.Balance != 200000 {
+			t.Errorf("checking balance = %d, want 200000 (from second poll)", a.Balance)
+		}
+	}
+}
+
+func TestHealthConsecutiveFailures(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("RecordPoll() success error = %v", err)
+	}
+	fail := func() {
+		r := PollResult{StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), Trigger: "ticker", Err: errors.New("boom")}
+		if _, err := s.RecordPoll(ctx, r); err != nil {
+			t.Fatalf("RecordPoll(failed) error = %v", err)
+		}
+	}
+	fail()
+	fail()
+
+	h, err := s.Health(ctx)
+	if err != nil {
+		t.Fatalf("Health() error = %v", err)
+	}
+	if h.ConsecutiveFailures != 2 {
+		t.Errorf("ConsecutiveFailures = %d, want 2", h.ConsecutiveFailures)
+	}
+	if h.LastOK {
+		t.Error("LastOK = true, want false")
+	}
+	if h.LastError == "" {
+		t.Error("LastError is empty, want non-empty")
+	}
+}
+
+func TestPollErrorNeverContainsKey(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	wrapped := fmt.Errorf("request failed: %w", errors.New("boom"))
+	r := PollResult{StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(), Trigger: "startup", Err: wrapped}
+	pollID, err := s.RecordPoll(ctx, r)
+	if err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	var stored sql.NullString
+	if err := s.db.QueryRow(`SELECT error FROM polls WHERE id = ?`, pollID).Scan(&stored); err != nil {
+		t.Fatalf("query error column: %v", err)
+	}
+	if !stored.Valid || stored.String != wrapped.Error() {
+		t.Errorf("stored error = %+v, want %q", stored, wrapped.Error())
 	}
 }

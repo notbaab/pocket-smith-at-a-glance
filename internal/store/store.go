@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -49,4 +50,58 @@ func (s *Store) Close() error {
 
 func (s *Store) DB() *sql.DB {
 	return s.db
+}
+
+type PollResult struct {
+	StartedAt    time.Time
+	FinishedAt   time.Time
+	Trigger      string
+	Err          error
+	UserID       int64
+	BaseCurrency string
+	Accounts     []AccountRow
+	Balances     []BalanceRow
+	Categories   []CategoryRow
+	Budgets      []BudgetRow
+	Summary      *SummaryRow
+}
+
+type AccountRow struct {
+	ID       int64
+	Title    string
+	Type     string
+	Currency string
+}
+
+type BalanceRow struct {
+	AccountID     int64
+	Balance       int64
+	BalanceInBase int64
+	ExchangeRate  float64
+	BalanceDate   string
+	MTDDelta      sql.NullInt64
+}
+
+type CategoryRow struct {
+	ID         int64
+	Title      string
+	IsTransfer bool
+}
+
+type BudgetRow struct {
+	CategoryID  int64
+	Kind        string
+	Actual      int64
+	Forecast    int64
+	PeriodStart string
+	PeriodEnd   string
+}
+
+type SummaryRow struct {
+	IncomeActual    int64
+	IncomeForecast  int64
+	ExpenseActual   int64
+	ExpenseForecast int64
+	PeriodStart     string
+	PeriodEnd       string
 }
