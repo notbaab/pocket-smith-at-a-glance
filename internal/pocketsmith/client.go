@@ -18,9 +18,13 @@ type Client struct {
 	hc   *http.Client
 }
 
-func New(key string) *Client {
+func New(key string, base ...string) *Client {
+	b := "https://api.pocketsmith.com/v2"
+	if len(base) > 0 && base[0] != "" {
+		b = base[0]
+	}
 	return &Client{
-		base: "https://api.pocketsmith.com/v2",
+		base: b,
 		key:  key,
 		hc:   &http.Client{Timeout: 15 * time.Second},
 	}
