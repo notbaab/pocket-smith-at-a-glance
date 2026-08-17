@@ -1,0 +1,56 @@
+{
+  "income": {
+    "start_date": "2026-08-01",
+    "end_date": "2026-08-31",
+    "currency_code": "usd",
+    "total_actual_amount": 5200.0,
+    "average_actual_amount": 5200.0,
+    "total_forecast_amount": 10100.0,
+    "average_forecast_amount": 10100.0,
+    "total_under_by": 4900.0,
+    "total_over_by": 0,
+    "periods": [
+      {
+        "start_date": "2026-08-01",
+        "end_date": "2026-08-31",
+        "currency_code": "usd",
+        "forecast_amount": 10100.0,
+        "actual_amount": 5200.0,
+        "refund_amount": 0.0,
+        "current": true,
+        "over_budget": false,
+        "under_budget": true,
+        "over_by": 0,
+        "under_by": 4900.0,
+        "percentage_used": 51
+      }
+    ]
+  },
+  "expense": {
+    "start_date": "2026-08-01",
+    "end_date": "2026-08-31",
+    "currency_code": "usd",
+    "total_actual_amount": -3550.32,
+    "average_actual_amount": -3550.32,
+    "total_forecast_amount": -4100.0,
+    "average_forecast_amount": -4100.0,
+    "total_under_by": 549.68,
+    "total_over_by": 0,
+    "periods": [
+      {
+        "start_date": "2026-08-01",
+        "end_date": "2026-08-31",
+        "currency_code": "usd",
+        "forecast_amount": -4100.0,
+        "actual_amount": -3550.32,
+        "refund_amount": 0.0,
+        "current": true,
+        "over_budget": false,
+        "under_budget": true,
+        "over_by": 0,
+        "under_by": 549.68,
+        "percentage_used": 53
+      }
+    ]
+  }
+}

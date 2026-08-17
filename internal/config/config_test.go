@@ -124,8 +124,8 @@ func TestLoadUnknownKey(t *testing.T) {
 
 func TestLoadKeyNeverLeaks(t *testing.T) {
 	cases := []struct {
-		name string
-		body string
+		name     string
+		body     string
 		allowAny bool
 	}{
 		{"bad timezone", strings.Replace(validBody, `timezone: "Pacific/Auckland"`, `timezone: "Not/AZone"`, 1), false},

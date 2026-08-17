@@ -1,0 +1,16 @@
+{
+  "id": 900001,
+  "login": "testuser",
+  "name": "Test User",
+  "email": "test@example.com",
+  "avatar_url": "https://example.com/avatar.png",
+  "beta_user": true,
+  "base_currency_code": "usd",
+  "always_show_base_currency": false,
+  "using_multiple_currencies": false,
+  "available_accounts": 7,
+  "available_budgets": 60,
+  "time_zone": "Pacific Time (US & Canada)",
+  "created_at": "2020-01-01T00:00:00Z",
+  "updated_at": "2026-08-17T23:15:51Z"
+}

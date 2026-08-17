@@ -1,3 +1,110 @@
 package main
 
-func main() {}
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"time"
+
+	"github.com/notbaab/psdash/internal/config"
+	"github.com/notbaab/psdash/internal/pocketsmith"
+)
+
+func main() {
+	configPath := flag.String("config", "./config.yaml", "path to config file")
+	allowAnyInterface := flag.Bool("allow-any-interface", false, "allow binding to all interfaces")
+	probe := flag.String("probe", "", "probe a PocketSmith endpoint: me, accounts, budget, budget_summary, transactions")
+	account := flag.Int64("account", 0, "account id, required for -probe transactions")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath, *allowAnyInterface)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	client := pocketsmith.New(cfg.Key)
+
+	if *probe != "" {
+		if err := runProbe(client, *probe, *account); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+}
+
+func runProbe(client *pocketsmith.Client, probe string, accountID int64) error {
+	ctx := context.Background()
+
+	var path string
+	var query url.Values
+
+	switch probe {
+	case "me":
+		path = "/me"
+	case "accounts":
+		userID, err := probeUserID(ctx, client)
+		if err != nil {
+			return err
+		}
+		path = fmt.Sprintf("/users/%d/accounts", userID)
+	case "budget":
+		userID, err := probeUserID(ctx, client)
+		if err != nil {
+			return err
+		}
+		path = fmt.Sprintf("/users/%d/budget", userID)
+		query = url.Values{"roll_up": {"1"}}
+	case "budget_summary":
+		userID, err := probeUserID(ctx, client)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+		end := now.Format("2006-01-02")
+		path = fmt.Sprintf("/users/%d/budget_summary", userID)
+		query = url.Values{
+			"period":     {"months"},
+			"interval":   {"1"},
+			"start_date": {start},
+			"end_date":   {end},
+		}
+	case "transactions":
+		if accountID == 0 {
+			return fmt.Errorf("-account is required for -probe transactions")
+		}
+		now := time.Now()
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format("2006-01-02")
+		end := now.Format("2006-01-02")
+		path = fmt.Sprintf("/accounts/%d/transactions", accountID)
+		query = url.Values{"start_date": {start}, "end_date": {end}}
+	default:
+		return fmt.Errorf("unknown probe %q", probe)
+	}
+
+	body, err := pocketsmith.Probe(ctx, client, path, query)
+	if err != nil {
+		return err
+	}
+
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, body, "", "  "); err != nil {
+		return err
+	}
+	fmt.Println(indented.String())
+	return nil
+}
+
+func probeUserID(ctx context.Context, client *pocketsmith.Client) (int64, error) {
+	me, err := client.Me(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return me.ID, nil
+}

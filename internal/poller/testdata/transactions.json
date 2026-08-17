@@ -1,0 +1,30 @@
+[
+  {
+    "id": 900101,
+    "date": "2026-08-15",
+    "amount": 74.56,
+    "payee": "Monthly Interest Paid",
+    "category": { "id": 100010, "title": "Interest", "is_transfer": false }
+  },
+  {
+    "id": 900102,
+    "date": "2026-08-10",
+    "amount": -50.0,
+    "payee": "ATM Withdrawal",
+    "category": { "id": 100012, "title": "Cash", "is_transfer": false }
+  },
+  {
+    "id": 900103,
+    "date": "2026-08-07",
+    "amount": 300.0,
+    "payee": "Deposit from Checking",
+    "category": { "id": 100011, "title": "Transfer", "is_transfer": true }
+  },
+  {
+    "id": 900104,
+    "date": "2026-08-01",
+    "amount": 34.5,
+    "payee": "Monthly Interest Paid",
+    "category": { "id": 100010, "title": "Interest", "is_transfer": false }
+  }
+]
