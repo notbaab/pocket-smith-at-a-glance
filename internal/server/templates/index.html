@@ -41,37 +41,67 @@
       <div class="savings-grid">
         {{range .Page.Savings}}
         <div class="account-card">
-          <div class="account-card-head">
-            <div class="account-label">{{.Label}}</div>
-            <form method="post" action="/accounts/{{.ID}}/hide" class="hide-form">
-              <button type="submit" class="link-button">Hide</button>
-            </form>
+          <input type="checkbox" id="flip-{{.ID}}" class="flip-toggle">
+          <div class="account-card-inner">
+            <div class="account-card-face account-card-front">
+              <div class="account-card-head">
+                <div class="account-label">{{.Label}}</div>
+                <label for="flip-{{.ID}}" class="cog-button" aria-label="Open settings for {{.Label}}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                </label>
+              </div>
+              <div class="account-balance">{{.Balance.String}}</div>
+              <div class="account-delta {{if not .HasMonthDelta}}unknown{{else if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
+                {{if .HasMonthDelta}}{{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}}{{else}}&mdash;{{end}} MTD
+              </div>
+              <div class="account-delta {{if not .HasYearDelta}}unknown{{else if ge .YearDelta.Minor 0}}positive{{else}}negative{{end}}">
+                {{if .HasYearDelta}}{{if ge .YearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.YearDelta.String}}{{else}}&mdash;{{end}} YTD
+              </div>
+              {{if ne .GoalTarget.Minor 0}}
+              <div class="goal-bar">
+                <div class="goal-bar-fill" style="width: {{pct .GoalBarPct}}%"></div>
+              </div>
+              <div class="goal-caption">{{pct .GoalPct}}% of {{.GoalTarget.String}} goal</div>
+              {{end}}
+            </div>
+            <div class="account-card-face account-card-back">
+              <div class="account-card-head">
+                <div class="account-label">{{.Label}} settings</div>
+                <label for="flip-{{.ID}}" class="cog-button" aria-label="Close settings for {{.Label}}">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </label>
+              </div>
+              <div class="account-settings-fields">
+                <form method="post" action="/accounts/{{.ID}}/delta-source" class="delta-source-form">
+                  <span class="field-label">MTD/YTD source</span>
+                  <div class="field-row">
+                    <select name="source">
+                      <option value="transactions" {{if eq .DeltaSource "transactions"}}selected{{end}}>Transactions</option>
+                      <option value="balances" {{if eq .DeltaSource "balances"}}selected{{end}}>Balance diff</option>
+                    </select>
+                    <button type="submit">Save</button>
+                  </div>
+                </form>
+                <form method="post" action="/accounts/{{.ID}}/goal" class="goal-form">
+                  <span class="field-label">Savings goal</span>
+                  <div class="field-row">
+                    <input type="hidden" name="currency" value="{{.Balance.Currency}}">
+                    <input type="text" inputmode="decimal" name="goal" placeholder="Set goal amount">
+                    <button type="submit">Save</button>
+                  </div>
+                </form>
+                <form method="post" action="/accounts/{{.ID}}/hide" class="hide-form">
+                  <button type="submit" class="hide-button">Hide this account</button>
+                </form>
+              </div>
+            </div>
           </div>
-          <div class="account-balance">{{.Balance.String}}</div>
-          <div class="account-delta {{if not .HasMonthDelta}}unknown{{else if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
-            {{if .HasMonthDelta}}{{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}}{{else}}&mdash;{{end}} MTD
-          </div>
-          <div class="account-delta {{if not .HasYearDelta}}unknown{{else if ge .YearDelta.Minor 0}}positive{{else}}negative{{end}}">
-            {{if .HasYearDelta}}{{if ge .YearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.YearDelta.String}}{{else}}&mdash;{{end}} YTD
-          </div>
-          <form method="post" action="/accounts/{{.ID}}/delta-source" class="delta-source-form">
-            <select name="source">
-              <option value="transactions" {{if eq .DeltaSource "transactions"}}selected{{end}}>Transactions</option>
-              <option value="balances" {{if eq .DeltaSource "balances"}}selected{{end}}>Balance diff</option>
-            </select>
-            <button type="submit">Set</button>
-          </form>
-          {{if ne .GoalTarget.Minor 0}}
-          <div class="goal-bar">
-            <div class="goal-bar-fill" style="width: {{pct .GoalBarPct}}%"></div>
-          </div>
-          <div class="goal-caption">{{pct .GoalPct}}% of {{.GoalTarget.String}} goal</div>
-          {{end}}
-          <form method="post" action="/accounts/{{.ID}}/goal" class="goal-form">
-            <input type="hidden" name="currency" value="{{.Balance.Currency}}">
-            <input type="text" inputmode="decimal" name="goal" placeholder="Set goal amount">
-            <button type="submit">Save</button>
-          </form>
         </div>
         {{end}}
       </div>
@@ -80,7 +110,7 @@
         <summary>Show hidden accounts ({{len .Page.Hidden}})</summary>
         <div class="savings-grid">
           {{range .Page.Hidden}}
-          <div class="account-card account-card-hidden">
+          <div class="simple-card account-card-hidden">
             <div class="account-card-head">
               <div class="account-label">{{.Label}}</div>
               <form method="post" action="/accounts/{{.ID}}/show" class="hide-form">
