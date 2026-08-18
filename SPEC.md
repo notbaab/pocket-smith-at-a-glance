@@ -52,7 +52,7 @@ OpenAPI: https://github.com/pocketsmith/api
 | `GET /users/{uid}/accounts` | Account list + balances | Every poll |
 | `GET /users/{uid}/budget?roll_up=1` | Per-category budget analysis | Every poll |
 | `GET /users/{uid}/budget_summary` | Overall income vs expense header | Every poll |
-| `GET /accounts/{aid}/transactions?start_date=&end_date=` | Month-to-date delta, per savings account | Every poll |
+| `GET /accounts/{aid}/transactions?start_date=&end_date=` | Month-to-date and year-to-date delta, per account | Every poll |
 | `GET /users/{uid}/trend_analysis` | Historical budget actuals vs forecast | Not in v1 — see Storage |
 
 There is no `/me/accounts` alias — every collection endpoint is path-scoped to a
@@ -243,7 +243,8 @@ CREATE TABLE balance_samples (
     balance_in_base  INTEGER NOT NULL,  -- minor units, base currency
     exchange_rate    REAL NOT NULL,     -- current_balance_exchange_rate at fetch time; 1.0 for base-currency accounts
     balance_date     TEXT NOT NULL,     -- YYYY-MM-DD, from current_balance_date
-    mtd_delta        INTEGER,           -- minor units, account currency; NULL if not a configured savings account
+    mtd_delta        INTEGER,           -- minor units, account currency; NULL if no transaction data
+    ytd_delta        INTEGER,           -- minor units, account currency; NULL if no transaction data
     PRIMARY KEY (poll_id, account_id)
 );
 CREATE INDEX balance_samples_account ON balance_samples (account_id, poll_id DESC);
@@ -378,12 +379,19 @@ down migrations. Roughly 40 lines of Go — do not add a migration library.
 - On failure: log, record the failed poll row, continue. Never exit.
 - Consecutive failure count is derived from the `polls` table, not held in memory.
 
-### Month-to-date delta
+### Month-to-date and year-to-date delta
 
-For each configured savings account, fetch transactions from the first of the current
-month (in the configured timezone) through today, and sum `amount`. This is correct
-from the first run, unlike diffing stored balances — and it stays correct if the
-service is down for a week.
+For every account, fetch transactions once from the first of the current year (in the
+configured timezone) through today — one call covers both windows, not two. Sum `amount`
+over the full result for `ytd_delta`; sum only the entries dated on/after the first of
+the current month for `mtd_delta`. This is correct from the first run, unlike diffing
+stored balances — and it stays correct if the service is down for a week.
+
+Accounts PocketSmith doesn't drive by transactions (a manually-valued investment or
+retirement account, for example) will legitimately show `0`/`NULL` here — there's
+nothing to sum, and no PocketSmith endpoint exposes historical balances for such
+accounts. `balance_samples` is the only place that history can come from, and only for
+periods the service was actually running and polling.
 
 ---
 
@@ -441,16 +449,17 @@ arithmetic.
 
 ```go
 type Page struct {
-    FetchedAt    time.Time      // in the configured timezone
-    Stale        bool
-    BaseCurrency string
-    SavingsTotal Money           // sum over visible (non-hidden) accounts only
-    SavingsDelta Money           // month to date, base currency, visible accounts only
-    Savings      []AccountRow    // visible accounts
-    Hidden       []AccountRow    // hidden accounts, for the "show hidden" disclosure
-    Summary      SummaryRow
-    Budgets      []BudgetRow
-    LastError    string          // empty unless the most recent poll failed
+    FetchedAt        time.Time      // in the configured timezone
+    Stale            bool
+    BaseCurrency     string
+    SavingsTotal     Money           // sum over visible (non-hidden) accounts only
+    SavingsDelta     Money           // month to date, base currency, visible accounts only
+    SavingsYearDelta Money           // year to date, base currency, visible accounts only
+    Savings          []AccountRow    // visible accounts
+    Hidden           []AccountRow    // hidden accounts, for the "show hidden" disclosure
+    Summary          SummaryRow
+    Budgets          []BudgetRow
+    LastError        string          // empty unless the most recent poll failed
 }
 
 type AccountRow struct {
@@ -458,6 +467,7 @@ type AccountRow struct {
     Label       string           // accounts.title; not configurable
     Balance     Money            // account currency
     MonthDelta  Money
+    YearDelta   Money
     BalanceDate time.Time
     GoalTarget  Money            // zero value == no goal set (account_prefs.goal is NULL)
     GoalPct     float64          // raw, may exceed 100
@@ -505,10 +515,10 @@ menu, no touch-target tuning, no separate mobile layout, no testing matrix.
 
 Page order:
 
-1. **Header** — savings total in base currency, month-to-date delta with direction, "as
-   of {time}", refresh button, stale banner when applicable.
-2. **Savings accounts** — one row per visible account: label, balance, MTD delta, a
-   "hide" action, and an editable goal. If a goal is set, a progress bar with
+1. **Header** — savings total in base currency, month-to-date and year-to-date delta
+   with direction, "as of {time}", refresh button, stale banner when applicable.
+2. **Savings accounts** — one row per visible account: label, balance, MTD and YTD
+   delta, a "hide" action, and an editable goal. If a goal is set, a progress bar with
    `balance / goal` and the remaining amount. Hidden accounts collapse into a "show
    hidden" disclosure with a "restore" action per account.
 3. **Budget summary** — income actual vs forecast, expense actual vs forecast, with the

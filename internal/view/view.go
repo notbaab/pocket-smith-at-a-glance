@@ -12,16 +12,17 @@ import (
 )
 
 type Page struct {
-	FetchedAt    time.Time
-	Stale        bool
-	BaseCurrency string
-	SavingsTotal money.Money
-	SavingsDelta money.Money
-	Savings      []AccountRow
-	Hidden       []AccountRow
-	Summary      SummaryRow
-	Budgets      []BudgetRow
-	LastError    string
+	FetchedAt        time.Time
+	Stale            bool
+	BaseCurrency     string
+	SavingsTotal     money.Money
+	SavingsDelta     money.Money
+	SavingsYearDelta money.Money
+	Savings          []AccountRow
+	Hidden           []AccountRow
+	Summary          SummaryRow
+	Budgets          []BudgetRow
+	LastError        string
 }
 
 type AccountRow struct {
@@ -29,6 +30,7 @@ type AccountRow struct {
 	Label       string
 	Balance     money.Money
 	MonthDelta  money.Money
+	YearDelta   money.Money
 	BalanceDate time.Time
 	GoalTarget  money.Money
 	GoalPct     float64
@@ -70,6 +72,7 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 
 	savingsTotal := money.New(0, snap.BaseCurrency)
 	savingsDelta := money.New(0, snap.BaseCurrency)
+	savingsYearDelta := money.New(0, snap.BaseCurrency)
 
 	for _, ab := range snap.Accounts {
 		var goalTarget money.Money
@@ -86,12 +89,17 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 		if ab.MTDDelta.Valid {
 			monthDelta = money.New(ab.MTDDelta.Int64, ab.Currency)
 		}
+		yearDelta := money.New(0, ab.Currency)
+		if ab.YTDDelta.Valid {
+			yearDelta = money.New(ab.YTDDelta.Int64, ab.Currency)
+		}
 
 		row := AccountRow{
 			ID:          int(ab.AccountID),
 			Label:       ab.Title,
 			Balance:     money.New(ab.Balance, ab.Currency),
 			MonthDelta:  monthDelta,
+			YearDelta:   yearDelta,
 			BalanceDate: parseDate(ab.BalanceDate),
 			GoalTarget:  goalTarget,
 			GoalPct:     goalPct,
@@ -107,15 +115,17 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 		savingsTotal = savingsTotal.Add(money.New(ab.BalanceInBase, snap.BaseCurrency))
 
 		if ab.MTDDelta.Valid {
-			deltaInBase := ab.MTDDelta.Int64
-			if !strings.EqualFold(ab.Currency, snap.BaseCurrency) {
-				deltaInBase = int64(math.Round(float64(ab.MTDDelta.Int64) * ab.ExchangeRate))
-			}
-			savingsDelta = savingsDelta.Add(money.New(deltaInBase, snap.BaseCurrency))
+			amount := deltaInBaseCurrency(ab.MTDDelta.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
+			savingsDelta = savingsDelta.Add(money.New(amount, snap.BaseCurrency))
+		}
+		if ab.YTDDelta.Valid {
+			amount := deltaInBaseCurrency(ab.YTDDelta.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
+			savingsYearDelta = savingsYearDelta.Add(money.New(amount, snap.BaseCurrency))
 		}
 	}
 	page.SavingsTotal = savingsTotal
 	page.SavingsDelta = savingsDelta
+	page.SavingsYearDelta = savingsYearDelta
 
 	summary := SummaryRow{
 		IncomeActual:    money.New(0, snap.BaseCurrency),
@@ -193,6 +203,13 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 	})
 
 	return page
+}
+
+func deltaInBaseCurrency(delta int64, currency, base string, rate float64) int64 {
+	if strings.EqualFold(currency, base) {
+		return delta
+	}
+	return int64(math.Round(float64(delta) * rate))
 }
 
 func parseDate(s string) time.Time {

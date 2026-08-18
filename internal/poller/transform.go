@@ -9,7 +9,7 @@ import (
 	"github.com/notbaab/psdash/internal/store"
 )
 
-func transformAccounts(accts []pocketsmith.Account, base string, mtd map[int64]int64) ([]store.AccountRow, []store.BalanceRow) {
+func transformAccounts(accts []pocketsmith.Account, base string, mtd, ytd map[int64]int64) ([]store.AccountRow, []store.BalanceRow) {
 	accountRows := make([]store.AccountRow, 0, len(accts))
 	balanceRows := make([]store.BalanceRow, 0, len(accts))
 
@@ -30,6 +30,10 @@ func transformAccounts(accts []pocketsmith.Account, base string, mtd map[int64]i
 		if v, ok := mtd[a.ID]; ok {
 			mtdDelta = sql.NullInt64{Int64: v, Valid: true}
 		}
+		var ytdDelta sql.NullInt64
+		if v, ok := ytd[a.ID]; ok {
+			ytdDelta = sql.NullInt64{Int64: v, Valid: true}
+		}
 
 		balanceRows = append(balanceRows, store.BalanceRow{
 			AccountID:     a.ID,
@@ -38,6 +42,7 @@ func transformAccounts(accts []pocketsmith.Account, base string, mtd map[int64]i
 			ExchangeRate:  rate,
 			BalanceDate:   a.CurrentBalanceDate,
 			MTDDelta:      mtdDelta,
+			YTDDelta:      ytdDelta,
 		})
 	}
 
@@ -128,6 +133,17 @@ func currentPeriod(periods []pocketsmith.BudgetPeriod) (pocketsmith.BudgetPeriod
 func sumTransactions(txs []pocketsmith.Transaction, currency string) int64 {
 	total := money.New(0, currency)
 	for _, t := range txs {
+		total = total.Add(money.FromFloat(t.Amount, currency))
+	}
+	return total.Minor
+}
+
+func sumTransactionsSince(txs []pocketsmith.Transaction, currency, since string) int64 {
+	total := money.New(0, currency)
+	for _, t := range txs {
+		if t.Date < since {
+			continue
+		}
 		total = total.Add(money.FromFloat(t.Amount, currency))
 	}
 	return total.Minor

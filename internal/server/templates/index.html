@@ -23,6 +23,9 @@
       <div class="savings-delta {{if ge .Page.SavingsDelta.Minor 0}}positive{{else}}negative{{end}}">
         {{if ge .Page.SavingsDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.Page.SavingsDelta.String}} this month
       </div>
+      <div class="savings-delta {{if ge .Page.SavingsYearDelta.Minor 0}}positive{{else}}negative{{end}}">
+        {{if ge .Page.SavingsYearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.Page.SavingsYearDelta.String}} this year
+      </div>
       <div class="as-of">
         as of <time id="as-of" datetime="{{.Page.FetchedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{shortDate .Page.FetchedAt}}</time>
       </div>
@@ -47,6 +50,9 @@
           <div class="account-balance">{{.Balance.String}}</div>
           <div class="account-delta {{if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
             {{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}} MTD
+          </div>
+          <div class="account-delta {{if ge .YearDelta.Minor 0}}positive{{else}}negative{{end}}">
+            {{if ge .YearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.YearDelta.String}} YTD
           </div>
           {{if ne .GoalTarget.Minor 0}}
           <div class="goal-bar">

@@ -85,9 +85,9 @@ func (s *Store) RecordPoll(ctx context.Context, r PollResult) (int64, error) {
 
 	for _, b := range r.Balances {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO balance_samples (poll_id, account_id, balance, balance_in_base, exchange_rate, balance_date, mtd_delta)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, pollID, b.AccountID, b.Balance, b.BalanceInBase, b.ExchangeRate, b.BalanceDate, b.MTDDelta); err != nil {
+			INSERT INTO balance_samples (poll_id, account_id, balance, balance_in_base, exchange_rate, balance_date, mtd_delta, ytd_delta)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, pollID, b.AccountID, b.Balance, b.BalanceInBase, b.ExchangeRate, b.BalanceDate, b.MTDDelta, b.YTDDelta); err != nil {
 			return 0, err
 		}
 	}

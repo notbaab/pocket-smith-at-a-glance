@@ -103,24 +103,27 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	}
 
 	now := time.Now().In(p.cfg.Location)
-	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
+	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
 	end := now.Format("2006-01-02")
 
-	summary, err := p.client.BudgetSummary(ctx, userID, "months", 1, start, end)
+	summary, err := p.client.BudgetSummary(ctx, userID, "months", 1, monthStart, end)
 	if err != nil {
 		return store.PollResult{}, err
 	}
 
 	mtd := make(map[int64]int64, len(accounts))
+	ytd := make(map[int64]int64, len(accounts))
 	for _, a := range accounts {
-		txs, err := p.client.Transactions(ctx, a.ID, start, end)
+		txs, err := p.client.Transactions(ctx, a.ID, yearStart, end)
 		if err != nil {
 			return store.PollResult{}, err
 		}
-		mtd[a.ID] = sumTransactions(txs, a.CurrencyCode)
+		ytd[a.ID] = sumTransactions(txs, a.CurrencyCode)
+		mtd[a.ID] = sumTransactionsSince(txs, a.CurrencyCode, monthStart)
 	}
 
-	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, mtd)
+	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, mtd, ytd)
 	categoryRows, budgetRows := transformBudget(budgetPkgs, baseCurrency)
 
 	result.Accounts = accountRows

@@ -80,6 +80,7 @@ type BalanceRow struct {
 	ExchangeRate  float64
 	BalanceDate   string
 	MTDDelta      sql.NullInt64
+	YTDDelta      sql.NullInt64
 }
 
 type CategoryRow struct {

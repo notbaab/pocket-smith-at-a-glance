@@ -60,9 +60,9 @@ func samplePoll(trigger string, checkingBalance int64) PollResult {
 		},
 		Balances: []BalanceRow{
 			{AccountID: 1, Balance: checkingBalance, BalanceInBase: checkingBalance, ExchangeRate: 1.0,
-				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{Int64: 500, Valid: true}},
+				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{Int64: 500, Valid: true}, YTDDelta: sql.NullInt64{Int64: 5000, Valid: true}},
 			{AccountID: 2, Balance: 50000, BalanceInBase: 75000, ExchangeRate: 1.5,
-				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{}},
+				BalanceDate: "2026-08-01", MTDDelta: sql.NullInt64{}, YTDDelta: sql.NullInt64{}},
 		},
 		Budgets: []BudgetRow{
 			{CategoryID: 10, Kind: "expense", Actual: 20000, Forecast: 30000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
@@ -121,11 +121,17 @@ func TestRecordPollRoundTrip(t *testing.T) {
 	if !nzd.MTDDelta.Valid || nzd.MTDDelta.Int64 != 500 {
 		t.Errorf("nzd MTDDelta = %+v, want valid 500", nzd.MTDDelta)
 	}
+	if !nzd.YTDDelta.Valid || nzd.YTDDelta.Int64 != 5000 {
+		t.Errorf("nzd YTDDelta = %+v, want valid 5000", nzd.YTDDelta)
+	}
 	if usd.ExchangeRate != 1.5 {
 		t.Errorf("usd ExchangeRate = %v, want 1.5", usd.ExchangeRate)
 	}
 	if usd.MTDDelta.Valid {
 		t.Errorf("usd MTDDelta.Valid = true, want false")
+	}
+	if usd.YTDDelta.Valid {
+		t.Errorf("usd YTDDelta.Valid = true, want false")
 	}
 
 	if len(snap.Budgets) != 3 {

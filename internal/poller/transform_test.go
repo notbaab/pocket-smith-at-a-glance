@@ -91,7 +91,7 @@ func TestTransformAccountsExchangeRate(t *testing.T) {
 		{ID: 1, Title: "Checking", CurrencyCode: "usd", CurrentBalanceExchangeRate: nil},
 		{ID: 2, Title: "Foreign", CurrencyCode: "gbp", CurrentBalanceExchangeRate: &rate},
 	}
-	_, balances := transformAccounts(accts, "usd", nil)
+	_, balances := transformAccounts(accts, "usd", nil, nil)
 	byID := map[int64]float64{}
 	for _, b := range balances {
 		byID[b.AccountID] = b.ExchangeRate
@@ -111,7 +111,7 @@ func TestTransformAccountsMTDOnlyWhenPresentInMap(t *testing.T) {
 	}
 	mtd := map[int64]int64{1: 500}
 
-	_, balances := transformAccounts(accts, "usd", mtd)
+	_, balances := transformAccounts(accts, "usd", mtd, nil)
 	validCount := 0
 	for _, b := range balances {
 		if b.MTDDelta.Valid {
@@ -137,11 +137,47 @@ func TestSumTransactions(t *testing.T) {
 	}
 }
 
+func TestSumTransactionsSince(t *testing.T) {
+	txs := []pocketsmith.Transaction{
+		{Date: "2026-01-15", Amount: 100.00},
+		{Date: "2026-07-31", Amount: -20.00},
+		{Date: "2026-08-01", Amount: 50.00},
+		{Date: "2026-08-15", Amount: -12.34},
+	}
+	got := sumTransactionsSince(txs, "NZD", "2026-08-01")
+	if got != 3766 {
+		t.Errorf("sumTransactionsSince() = %d, want 3766", got)
+	}
+}
+
+func TestTransformAccountsYTDPopulated(t *testing.T) {
+	accts := []pocketsmith.Account{
+		{ID: 1, Title: "Savings", CurrencyCode: "usd"},
+		{ID: 2, Title: "Checking", CurrencyCode: "usd"},
+	}
+	mtd := map[int64]int64{1: 500}
+	ytd := map[int64]int64{1: 5000}
+
+	_, balances := transformAccounts(accts, "usd", mtd, ytd)
+	for _, b := range balances {
+		switch b.AccountID {
+		case 1:
+			if !b.YTDDelta.Valid || b.YTDDelta.Int64 != 5000 {
+				t.Errorf("account 1 YTDDelta = %+v, want valid 5000", b.YTDDelta)
+			}
+		case 2:
+			if b.YTDDelta.Valid {
+				t.Errorf("account 2 YTDDelta = %+v, want invalid", b.YTDDelta)
+			}
+		}
+	}
+}
+
 func TestTransformNonBaseCurrency(t *testing.T) {
 	accts := []pocketsmith.Account{
 		{ID: 1, Title: "US Savings", CurrencyCode: "usd", CurrentBalance: 100, CurrentBalanceInBaseCurrency: 150},
 	}
-	rows, balances := transformAccounts(accts, "nzd", nil)
+	rows, balances := transformAccounts(accts, "nzd", nil, nil)
 	if rows[0].Currency != "USD" {
 		t.Errorf("AccountRow.Currency = %q, want USD", rows[0].Currency)
 	}

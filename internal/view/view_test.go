@@ -151,6 +151,29 @@ func TestBuildSplitsHiddenAccounts(t *testing.T) {
 	}
 }
 
+func TestBuildYearDelta(t *testing.T) {
+	snap := &store.Snapshot{
+		BaseCurrency: "NZD",
+		FetchedAt:    time.Now(),
+		Accounts: []store.AccountBalance{
+			{AccountID: 1, Title: "NZD Savings", Currency: "NZD", Balance: 100000, BalanceInBase: 100000,
+				ExchangeRate: 1.0, BalanceDate: "2026-08-01", YTDDelta: sql.NullInt64{Int64: 20000, Valid: true}},
+			{AccountID: 2, Title: "USD Savings", Currency: "USD", Balance: 50000, BalanceInBase: 75000,
+				ExchangeRate: 1.5, BalanceDate: "2026-08-01", YTDDelta: sql.NullInt64{Int64: 10000, Valid: true}},
+		},
+	}
+	cfg := &config.Config{Location: time.UTC, RefreshInterval: 30 * time.Minute}
+
+	page := Build(snap, store.Health{LastOK: true}, cfg)
+	want := int64(20000 + 15000)
+	if page.SavingsYearDelta.Minor != want {
+		t.Errorf("SavingsYearDelta.Minor = %d, want %d", page.SavingsYearDelta.Minor, want)
+	}
+	if page.Savings[0].YearDelta.Minor != 20000 {
+		t.Errorf("Savings[0].YearDelta.Minor = %d, want 20000", page.Savings[0].YearDelta.Minor)
+	}
+}
+
 func TestBuildStaleFlag(t *testing.T) {
 	tests := []struct {
 		name      string

@@ -854,6 +854,16 @@ func sumTransactions(txs []pocketsmith.Transaction, currency string) int64
 > list moved out of config, the poller fetches transactions and computes `mtd` for every
 > account returned by `client.Accounts`, not a configured subset — see
 > `internal/poller/poller.go`.
+>
+> **Revised again, post-Stage-8.** `transformAccounts` gained a fifth parameter, `ytd
+> map[int64]int64`, and `store.BalanceRow`/`AccountBalance` gained `YTDDelta
+> sql.NullInt64` (migration `0003_ytd_delta.sql`). The poller fetches each account's
+> transactions once, from the first of the *year* through today, and derives both
+> deltas from that single result: `sumTransactions` for the full range (`ytd`), and a
+> new `sumTransactionsSince(txs, currency, since string) int64` filtered to the current
+> month (`mtd`) — one API call per account instead of two. Accounts PocketSmith doesn't
+> drive by transactions (e.g. a manually-valued investment account) legitimately end up
+> with `Valid: false` on both — there's nothing to sum.
 
 ### Rules, each of which needs a test
 
@@ -863,7 +873,8 @@ func sumTransactions(txs []pocketsmith.Transaction, currency string) int64
    store `1.0`. Otherwise store the pointer's value. Never store `0`.
 3. `mtd_delta` is set for every account ID present in the `mtd` map (built by the poller
    from a transactions fetch per account — see revision note below); everything else
-   gets `sql.NullInt64{Valid: false}`.
+   gets `sql.NullInt64{Valid: false}`. `ytd_delta` works the same way from a `ytd` map
+   (added after Stage 8 — see below).
 4. For each `BudgetPackage`, handle `Income` and `Expense` independently. A nil side is
    skipped, not defaulted.
 5. Within a side, select the period where `Current == true`. **If no period is current,
@@ -1067,10 +1078,11 @@ Rules:
   on `AccountBalance.Hidden` (sourced from `account_prefs`, not config). `Label` is
   always `snap` title — there is no config override anymore.
 - `SavingsTotal` sums `BalanceInBase` in the base currency **over visible accounts
-  only**. `SavingsDelta` sums `MTDDelta` the same way — but only where `Valid`, and
-  **only for accounts already in the base currency**; for a foreign account, convert
-  with the stored `ExchangeRate`: `int64(math.Round(float64(minor) * rate))`. Do not sum
-  raw balances across currencies, and do not include hidden accounts in either sum.
+  only**. `SavingsDelta` sums `MTDDelta` the same way, and `SavingsYearDelta` sums
+  `YTDDelta` the same way — both only where `Valid`, and **only for accounts already in
+  the base currency**; for a foreign account, convert with the stored `ExchangeRate`:
+  `int64(math.Round(float64(minor) * rate))`. Do not sum raw balances across currencies,
+  and do not include hidden accounts in any sum.
 - `GoalTarget` comes from `AccountBalance.Goal` (`account_prefs.goal`, minor units,
   account currency) — zero value means no goal set.
 - `GoalPct = float64(Balance.Minor) / float64(GoalTarget.Minor) * 100` when the goal is

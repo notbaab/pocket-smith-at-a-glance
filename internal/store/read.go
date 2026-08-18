@@ -25,6 +25,7 @@ type AccountBalance struct {
 	ExchangeRate  float64
 	BalanceDate   string
 	MTDDelta      sql.NullInt64
+	YTDDelta      sql.NullInt64
 	Hidden        bool
 	Goal          sql.NullInt64
 }
@@ -110,7 +111,7 @@ func (s *Store) LatestSnapshot(ctx context.Context) (*Snapshot, error) {
 
 func readAccountBalances(ctx context.Context, tx *sql.Tx, pollID int64) ([]AccountBalance, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT bs.account_id, a.title, a.currency, bs.balance, bs.balance_in_base, bs.exchange_rate, bs.balance_date, bs.mtd_delta,
+		SELECT bs.account_id, a.title, a.currency, bs.balance, bs.balance_in_base, bs.exchange_rate, bs.balance_date, bs.mtd_delta, bs.ytd_delta,
 		       COALESCE(ap.hidden, 0), ap.goal
 		FROM balance_samples bs
 		JOIN accounts a ON a.id = bs.account_id
@@ -128,7 +129,7 @@ func readAccountBalances(ctx context.Context, tx *sql.Tx, pollID int64) ([]Accou
 		var ab AccountBalance
 		var hidden int
 		if err := rows.Scan(&ab.AccountID, &ab.Title, &ab.Currency, &ab.Balance, &ab.BalanceInBase,
-			&ab.ExchangeRate, &ab.BalanceDate, &ab.MTDDelta, &hidden, &ab.Goal); err != nil {
+			&ab.ExchangeRate, &ab.BalanceDate, &ab.MTDDelta, &ab.YTDDelta, &hidden, &ab.Goal); err != nil {
 			return nil, err
 		}
 		ab.Hidden = hidden != 0
