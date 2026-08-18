@@ -185,6 +185,9 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 		case pctUsed >= 80:
 			status = "warn"
 		}
+		if b.Kind == "income" {
+			status = "income"
+		}
 
 		page.Budgets = append(page.Budgets, BudgetRow{
 			CategoryID:  int(b.CategoryID),

@@ -514,6 +514,35 @@ func TestRecordPollBalanceDiffNullWithoutReference(t *testing.T) {
 	}
 }
 
+func TestSetAccountOrder(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	snap, err := s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if len(snap.Accounts) != 2 || snap.Accounts[0].AccountID != 1 || snap.Accounts[1].AccountID != 2 {
+		t.Fatalf("initial order = %+v, want [1, 2] (natural account id order)", snap.Accounts)
+	}
+
+	if err := s.SetAccountOrder(ctx, []int64{2, 1}); err != nil {
+		t.Fatalf("SetAccountOrder() error = %v", err)
+	}
+
+	snap, err = s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if len(snap.Accounts) != 2 || snap.Accounts[0].AccountID != 2 || snap.Accounts[1].AccountID != 1 {
+		t.Fatalf("reordered = %+v, want [2, 1]", snap.Accounts)
+	}
+}
+
 func TestPollErrorNeverContainsKey(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

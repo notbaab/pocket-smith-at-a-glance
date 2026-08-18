@@ -202,6 +202,44 @@ func TestHandleSetDeltaSource(t *testing.T) {
 	}
 }
 
+func TestHandleReorderAccounts(t *testing.T) {
+	srv, st := newTestServer(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if _, err := st.RecordPoll(ctx, store.PollResult{
+		StartedAt: now, FinishedAt: now, Trigger: "startup", UserID: 1, BaseCurrency: "NZD",
+		Accounts: []store.AccountRow{
+			{ID: 1, Title: "Checking", Type: "bank", Currency: "NZD"},
+			{ID: 2, Title: "Savings", Type: "bank", Currency: "NZD"},
+		},
+		Balances: []store.BalanceRow{
+			{AccountID: 1, Balance: 100000, BalanceInBase: 100000, ExchangeRate: 1.0, BalanceDate: "2026-08-01"},
+			{AccountID: 2, Balance: 200000, BalanceInBase: 200000, ExchangeRate: 1.0, BalanceDate: "2026-08-01"},
+		},
+	}); err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+	mux := srv.Routes()
+
+	form := url.Values{"order": {"2,1"}}
+	req := httptest.NewRequest(http.MethodPost, "/accounts/reorder", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNoContent)
+	}
+
+	indexRec := httptest.NewRecorder()
+	mux.ServeHTTP(indexRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := indexRec.Body.String()
+	savingsPos := strings.Index(body, "data-account-id=\"2\"")
+	checkingPos := strings.Index(body, "data-account-id=\"1\"")
+	if savingsPos == -1 || checkingPos == -1 || savingsPos > checkingPos {
+		t.Errorf("expected account 2 to render before account 1 after reorder, body: %s", body)
+	}
+}
+
 func TestHandleRefreshRedirects(t *testing.T) {
 	srv, _ := newTestServer(t)
 

@@ -55,6 +55,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /accounts/{id}/show", s.handleShowAccount)
 	mux.HandleFunc("POST /accounts/{id}/goal", s.handleSetGoal)
 	mux.HandleFunc("POST /accounts/{id}/delta-source", s.handleSetDeltaSource)
+	mux.HandleFunc("POST /accounts/reorder", s.handleReorderAccounts)
 	mux.Handle("GET /assets/", s.assets.Handler())
 	return mux
 }
@@ -197,6 +198,34 @@ func (s *Server) handleSetDeltaSource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleReorderAccounts(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+
+	parts := strings.Split(r.FormValue("order"), ",")
+	ids := make([]int64, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(p, 10, 64)
+		if err != nil {
+			http.Error(w, "bad account id in order", http.StatusBadRequest)
+			return
+		}
+		ids = append(ids, id)
+	}
+
+	if err := s.store.SetAccountOrder(r.Context(), ids); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type healthResponse struct {

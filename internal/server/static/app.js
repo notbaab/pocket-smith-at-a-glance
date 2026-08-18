@@ -32,7 +32,81 @@ document.addEventListener("DOMContentLoaded", function () {
     update();
     setInterval(update, 30000);
   }
+
+  var grid = document.getElementById("savings-grid");
+  if (grid) {
+    var dragging = null;
+
+    grid.addEventListener("dragstart", function (event) {
+      var card = event.target.closest(".account-card");
+      if (!card) {
+        return;
+      }
+      dragging = card;
+      card.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "move";
+    });
+
+    grid.addEventListener("dragend", function () {
+      if (dragging) {
+        dragging.classList.remove("dragging");
+        dragging = null;
+        persistOrder(grid);
+      }
+    });
+
+    grid.addEventListener("dragover", function (event) {
+      if (!dragging) {
+        return;
+      }
+      event.preventDefault();
+      var target = closestCard(grid, dragging, event.clientX, event.clientY);
+      if (!target) {
+        grid.appendChild(dragging);
+        return;
+      }
+      if (target.before) {
+        grid.insertBefore(dragging, target.card);
+      } else {
+        grid.insertBefore(dragging, target.card.nextSibling);
+      }
+    });
+
+    grid.addEventListener("drop", function (event) {
+      event.preventDefault();
+    });
+  }
 });
+
+function closestCard(grid, dragging, x, y) {
+  var cards = grid.querySelectorAll(".account-card:not(.dragging)");
+  var closest = null;
+  var closestDistance = Infinity;
+  for (var i = 0; i < cards.length; i++) {
+    var box = cards[i].getBoundingClientRect();
+    var cx = box.left + box.width / 2;
+    var cy = box.top + box.height / 2;
+    var distance = Math.pow(x - cx, 2) + Math.pow(y - cy, 2);
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closest = { card: cards[i], before: x < cx };
+    }
+  }
+  return closest;
+}
+
+function persistOrder(grid) {
+  var ids = [];
+  var cards = grid.querySelectorAll(".account-card");
+  for (var i = 0; i < cards.length; i++) {
+    ids.push(cards[i].getAttribute("data-account-id"));
+  }
+  fetch("/accounts/reorder", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "order=" + encodeURIComponent(ids.join(",")),
+  });
+}
 
 function relativeTime(seconds) {
   if (seconds < 60) {

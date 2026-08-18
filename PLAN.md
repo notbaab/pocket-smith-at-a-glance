@@ -1469,6 +1469,35 @@ then trigger a refresh and confirm the account now shows a real, non-zero MTD in
 
 ---
 
+**Three UI changes added after Stage 10, before Acceptance** (all already implemented,
+tested, and documented in `SPEC.md` — read those sections for the real design; this is
+just a pointer):
+
+1. **Account settings moved behind a flip card.** The upper-right "Hide" link is gone.
+   Each visible account card now has a gear icon (`internal/server/templates/index.html`)
+   that flips the card via a pure-CSS checkbox+label trick (`internal/server/static/
+   style.css`'s `.flip-toggle`/`.account-card-inner` rules) — no JS involved, so it keeps
+   working with JS disabled. The back face holds Hide, the goal form, and the
+   delta-source toggle; the front face is glance-only (balance, MTD/YTD, goal bar).
+2. **Income budget rows always render green.** `internal/view/view.go`'s `Build` now
+   forces `BudgetRow.Status = "income"` for every `Kind == "income"` row regardless of
+   `PctUsed`, since exceeding an income forecast is good news, not something to flag red
+   like an over-budget expense. New `tr.status-income` CSS rule paints the bar
+   `var(--positive)`.
+3. **Drag-and-drop account reordering.** `account_prefs` gained a nullable `sort_order`
+   column (migration `0005_sort_order.sql`; NULL = never manually reordered, sorts last
+   by account id). `internal/store/read.go`'s
+   `readAccountBalances` orders by it; `internal/store/prefs.go` gained
+   `SetAccountOrder(ctx, orderedIDs []int64)`, a batch upsert in one transaction. New
+   route `POST /accounts/reorder` (`internal/server/server.go`) takes a comma-separated
+   `order` of account IDs and 204s. This is the one piece of UI in the whole app with no
+   plain-HTML fallback — there's no non-JS way to drag-reorder — so it's the third
+   documented behavior in `internal/server/static/app.js` (native HTML5 drag-and-drop,
+   no library). Without JS, cards simply render in whatever order was last saved; every
+   other control on the page is unaffected.
+
+---
+
 ## Stage 11 — Acceptance pass
 
 No new features. Walk `SPEC.md` §Acceptance checks in order and record the result of each.

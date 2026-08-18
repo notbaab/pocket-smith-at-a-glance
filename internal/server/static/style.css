@@ -190,8 +190,43 @@ section {
 .account-card-head {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 0.5rem;
+}
+
+.account-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.account-card-title .account-label {
+  margin-bottom: 0;
+}
+
+.drag-handle {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted);
+  cursor: grab;
+}
+
+.drag-handle svg {
+  width: 14px;
+  height: 18px;
+}
+
+.account-card-front {
+  cursor: grab;
+}
+
+.account-card-front:active {
+  cursor: grabbing;
+}
+
+.account-card.dragging {
+  opacity: 0.4;
 }
 
 .cog-button {
@@ -394,6 +429,10 @@ tr.status-warn .bar-fill {
 
 tr.status-over .bar-fill {
   background: var(--over);
+}
+
+tr.status-income .bar-fill {
+  background: var(--positive);
 }
 
 .over-marker {

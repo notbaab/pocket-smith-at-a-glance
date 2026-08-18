@@ -38,14 +38,26 @@
 
     <section class="savings">
       <h2>Savings accounts</h2>
-      <div class="savings-grid">
+      <div class="savings-grid" id="savings-grid">
         {{range .Page.Savings}}
-        <div class="account-card">
+        <div class="account-card" data-account-id="{{.ID}}">
           <input type="checkbox" id="flip-{{.ID}}" class="flip-toggle">
           <div class="account-card-inner">
-            <div class="account-card-face account-card-front">
+            <div class="account-card-face account-card-front" draggable="true">
               <div class="account-card-head">
-                <div class="account-label">{{.Label}}</div>
+                <div class="account-card-title">
+                  <span class="drag-handle" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="8" cy="6" r="1.5"></circle>
+                      <circle cx="8" cy="12" r="1.5"></circle>
+                      <circle cx="8" cy="18" r="1.5"></circle>
+                      <circle cx="16" cy="6" r="1.5"></circle>
+                      <circle cx="16" cy="12" r="1.5"></circle>
+                      <circle cx="16" cy="18" r="1.5"></circle>
+                    </svg>
+                  </span>
+                  <div class="account-label">{{.Label}}</div>
+                </div>
                 <label for="flip-{{.ID}}" class="cog-button" aria-label="Open settings for {{.Label}}">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="3"></circle>

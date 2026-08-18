@@ -156,10 +156,11 @@ retention:
   `0.0.0.0` without the override flag.
 - Config is read once at startup. Changing it requires a restart. No hot reload.
 - **The account list is not configured.** Every account PocketSmith returns is
-  discovered automatically on each poll. Which ones show on the dashboard, and their
-  savings goals, are UI-editable and stored in `account_prefs` (see Schema) — visible
-  by default, hidden/restored per account, changes take effect immediately with no
-  restart.
+  discovered automatically on each poll. Which ones show on the dashboard, their
+  savings goals, their MTD/YTD delta source, and their display order are all
+  UI-editable and stored in `account_prefs` (see Schema) — visible by default, ordered
+  by account id until dragged into a different order, changes take effect immediately
+  with no restart.
 
 ---
 
@@ -283,12 +284,13 @@ CREATE TABLE summary_samples (
     period_end       TEXT NOT NULL
 );
 
--- UI state, not observed data. hidden/goal are user intent set from the dashboard.
+-- UI state, not observed data. hidden/goal/sort_order are user intent set from the dashboard.
 CREATE TABLE account_prefs (
     account_id   INTEGER PRIMARY KEY REFERENCES accounts(id),
     hidden       INTEGER NOT NULL DEFAULT 0,
     goal         INTEGER,                              -- minor units, account currency; NULL = no goal
     delta_source TEXT NOT NULL DEFAULT 'transactions',  -- 'transactions' | 'balances'
+    sort_order   INTEGER,                              -- display position among visible accounts; NULL = never reordered, sorts after explicit values by account id
     updated_at   TEXT NOT NULL
 );
 
@@ -423,6 +425,7 @@ fallback used only when transactions are empty.
 | `POST /accounts/{id}/show` | Restores a hidden account; 303 back to `/` |
 | `POST /accounts/{id}/goal` | Sets (or clears, if `goal` is blank) an account's savings goal; 303 back to `/` |
 | `POST /accounts/{id}/delta-source` | Sets whether an account's MTD/YTD comes from transactions or from a balance diff; 303 back to `/` |
+| `POST /accounts/reorder` | Sets the display order of visible accounts from a comma-separated `order` list of account IDs (drag-and-drop, JS-driven); 204, no redirect |
 
 - Handlers query SQLite and render. They never call the PocketSmith API inline, under
   any condition, including the empty-database case. Page loads are always fast.
@@ -480,16 +483,18 @@ type Page struct {
 }
 
 type AccountRow struct {
-    ID          int
-    Label       string           // accounts.title; not configurable
-    Balance     Money            // account currency
-    MonthDelta  Money
-    YearDelta   Money
-    DeltaSource string           // "transactions" | "balances"; account_prefs.delta_source
-    BalanceDate time.Time
-    GoalTarget  Money            // zero value == no goal set (account_prefs.goal is NULL)
-    GoalPct     float64          // raw, may exceed 100
-    GoalBarPct  float64          // clamped 0..100 for the bar width
+    ID            int
+    Label         string           // accounts.title; not configurable
+    Balance       Money            // account currency
+    MonthDelta    Money
+    HasMonthDelta bool             // false when the selected delta source has no data yet; template renders "—"
+    YearDelta     Money
+    HasYearDelta  bool
+    DeltaSource   string           // "transactions" | "balances"; account_prefs.delta_source
+    BalanceDate   time.Time
+    GoalTarget    Money            // zero value == no goal set (account_prefs.goal is NULL)
+    GoalPct       float64          // raw, may exceed 100
+    GoalBarPct    float64          // clamped 0..100 for the bar width
 }
 
 type BudgetRow struct {
@@ -501,7 +506,7 @@ type BudgetRow struct {
     Remaining   Money            // Forecast - Actual, may be negative
     PctUsed     float64
     BarPct      float64          // clamped
-    Status      string           // "ok" | "warn" | "over"
+    Status      string           // "income" (always, for Kind == "income") | "ok" | "warn" | "over"
     PeriodStart time.Time
     PeriodEnd   time.Time
 }
@@ -512,10 +517,16 @@ method. Never pass a bare float to a template.
 
 Budget sort order: over-budget rows first, then by `PctUsed` descending. Apply
 `hide_categories`, `hide_zero_forecast`, and `hide_transfers` here, not in SQL — the
-database keeps everything; display filters what's shown.
+database keeps everything; display filters what's shown. Income rows never carry
+`Status == "over"` — exceeding an income forecast is good news, not a problem, so income
+bars always render in the positive color regardless of percent.
 
 Account visibility works the same way: every polled account is split into `Savings` or
-`Hidden` by `account_prefs.hidden` here in the view layer, not in SQL.
+`Hidden` by `account_prefs.hidden` here in the view layer, not in SQL. Display order
+within each group is not a view-layer concern — `internal/store`'s `readAccountBalances`
+already returns rows ordered by `account_prefs.sort_order` (NULLs, meaning never
+manually reordered, sort last by account id), and `Build` just preserves that order
+while it splits and filters.
 
 ---
 
@@ -563,6 +574,13 @@ Roughly this much, and no more in v1:
   short delay.
 - Turn the "as of" timestamp into a live relative string ("4 minutes ago") from the
   `datetime` attribute, updating on an interval.
+- Drag-and-drop reordering of visible account cards within `#savings-grid`, using the
+  native HTML5 drag-and-drop API (no library). On `dragend`, POSTs the new
+  `data-account-id` order to `POST /accounts/reorder` as
+  `order=<comma-separated ids>`. This one has no plain-HTML fallback — there is no
+  non-JS way to reorder — but its absence degrades gracefully: without JS the cards
+  simply render in whatever order was last saved (or account ID order, if never
+  reordered) and every other control on the page still works.
 
 No build step, no bundler, no modules from a CDN. If `app.js` fails to load or JS is
 off, the page still renders and the refresh button still works as a plain form POST —

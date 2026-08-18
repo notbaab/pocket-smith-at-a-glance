@@ -253,6 +253,39 @@ func TestBuildHasDeltaFlagsWhenMissing(t *testing.T) {
 	}
 }
 
+func TestBuildIncomeStatusAlwaysIncome(t *testing.T) {
+	snap := &store.Snapshot{
+		BaseCurrency: "NZD",
+		FetchedAt:    time.Now(),
+		Budgets: []store.BudgetSample{
+			{CategoryID: 1, Category: "Salary", Kind: "income", Actual: 15000, Forecast: 10000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+			{CategoryID: 2, Category: "Side gig", Kind: "income", Actual: 1000, Forecast: 10000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+			{CategoryID: 3, Category: "Rent", Kind: "expense", Actual: 15000, Forecast: 10000, PeriodStart: "2026-08-01", PeriodEnd: "2026-08-31"},
+		},
+	}
+	cfg := &config.Config{Location: time.UTC, RefreshInterval: 30 * time.Minute}
+
+	page := Build(snap, store.Health{LastOK: true}, cfg)
+	for _, b := range page.Budgets {
+		if b.Kind != "income" {
+			continue
+		}
+		if b.Status != "income" {
+			t.Errorf("%s Status = %q, want income (PctUsed=%v)", b.Category, b.Status, b.PctUsed)
+		}
+	}
+
+	var rent *BudgetRow
+	for i := range page.Budgets {
+		if page.Budgets[i].Category == "Rent" {
+			rent = &page.Budgets[i]
+		}
+	}
+	if rent == nil || rent.Status != "over" {
+		t.Errorf("Rent Status = %+v, want over", rent)
+	}
+}
+
 func TestBuildStaleFlag(t *testing.T) {
 	tests := []struct {
 		name      string

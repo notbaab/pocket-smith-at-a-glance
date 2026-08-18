@@ -121,7 +121,7 @@ func readAccountBalances(ctx context.Context, tx *sql.Tx, pollID int64) ([]Accou
 		JOIN accounts a ON a.id = bs.account_id
 		LEFT JOIN account_prefs ap ON ap.account_id = bs.account_id
 		WHERE bs.poll_id = ?
-		ORDER BY a.id
+		ORDER BY CASE WHEN ap.sort_order IS NULL THEN 1 ELSE 0 END, ap.sort_order, a.id
 	`, pollID)
 	if err != nil {
 		return nil, err
