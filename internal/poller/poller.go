@@ -80,6 +80,23 @@ func (p *Poller) pollOnce(ctx context.Context, reason string) {
 		return
 	}
 	slog.Info("poll ok", "trigger", reason, "accounts", len(result.Balances), "dur", time.Since(started))
+	if p.cfg.Retention.BudgetCacheDays > 0 {
+		if _, err := p.store.Prune(ctx, p.cfg.Retention.BudgetCacheDays); err != nil {
+			slog.Error("prune", "err", err)
+		}
+	}
+	if err := p.maybeRecordMonthEnd(ctx); err != nil {
+		slog.Error("month end", "err", err)
+	}
+}
+
+func (p *Poller) maybeRecordMonthEnd(ctx context.Context) error {
+	now := time.Now().In(p.cfg.Location)
+	return p.store.RecordMonthEnd(ctx, prevMonth(now, p.cfg.Location))
+}
+
+func prevMonth(now time.Time, loc *time.Location) string {
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -1, 0).Format("2006-01")
 }
 
 func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
@@ -106,6 +123,9 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
 	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
 	end := now.Format("2006-01-02")
+
+	result.PrevMonth = prevMonth(now, p.cfg.Location)
+	result.YearStartMonth = time.Date(now.Year()-1, 12, 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01")
 
 	summary, err := p.client.BudgetSummary(ctx, userID, "months", 1, monthStart, end)
 	if err != nil {

@@ -171,6 +171,37 @@ func TestHandleSetGoal(t *testing.T) {
 	}
 }
 
+func TestHandleSetDeltaSource(t *testing.T) {
+	srv, st := newTestServer(t)
+	recordSamplePoll(t, st)
+	mux := srv.Routes()
+
+	form := url.Values{"source": {"balances"}}
+	req := httptest.NewRequest(http.MethodPost, "/accounts/1/delta-source", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusSeeOther)
+	}
+
+	indexRec := httptest.NewRecorder()
+	mux.ServeHTTP(indexRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	body := indexRec.Body.String()
+	if !strings.Contains(body, `value="balances" selected`) {
+		t.Errorf("body missing selected balances option: %s", body)
+	}
+
+	badForm := url.Values{"source": {"nonsense"}}
+	badReq := httptest.NewRequest(http.MethodPost, "/accounts/1/delta-source", strings.NewReader(badForm.Encode()))
+	badReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	badRec := httptest.NewRecorder()
+	mux.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Errorf("bad source status = %d, want %d", badRec.Code, http.StatusBadRequest)
+	}
+}
+
 func TestHandleRefreshRedirects(t *testing.T) {
 	srv, _ := newTestServer(t)
 

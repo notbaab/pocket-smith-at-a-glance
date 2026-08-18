@@ -341,6 +341,179 @@ func TestAccountPrefsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPruneLeavesArchiveIntact(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	var pollIDs []int64
+	for i := 0; i < 5; i++ {
+		id, err := s.RecordPoll(ctx, samplePoll("ticker", int64(100000+i)))
+		if err != nil {
+			t.Fatalf("RecordPoll() %d error = %v", i, err)
+		}
+		pollIDs = append(pollIDs, id)
+	}
+
+	old := time.Now().UTC().Add(-10 * 24 * time.Hour).Format(time.RFC3339)
+	for _, id := range pollIDs[:3] {
+		if _, err := s.db.ExecContext(ctx, `UPDATE polls SET started_at = ? WHERE id = ?`, old, id); err != nil {
+			t.Fatalf("backdate poll %d: %v", id, err)
+		}
+	}
+
+	balancesBefore := countRows(t, s, "balance_samples")
+	budgetsBefore := countRows(t, s, "budget_samples")
+
+	if _, err := s.Prune(ctx, 1); err != nil {
+		t.Fatalf("Prune() error = %v", err)
+	}
+
+	if got := countRows(t, s, "balance_samples"); got != balancesBefore {
+		t.Errorf("balance_samples count = %d, want unchanged %d", got, balancesBefore)
+	}
+	if got := countRows(t, s, "budget_samples"); got >= budgetsBefore {
+		t.Errorf("budget_samples count = %d, want dropped below %d", got, budgetsBefore)
+	}
+}
+
+func TestPruneNeverDeletesLatest(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	var pollIDs []int64
+	for i := 0; i < 3; i++ {
+		id, err := s.RecordPoll(ctx, samplePoll("ticker", int64(100000+i)))
+		if err != nil {
+			t.Fatalf("RecordPoll() %d error = %v", i, err)
+		}
+		pollIDs = append(pollIDs, id)
+	}
+
+	old := time.Now().UTC().Add(-100 * 24 * time.Hour).Format(time.RFC3339)
+	for _, id := range pollIDs {
+		if _, err := s.db.ExecContext(ctx, `UPDATE polls SET started_at = ? WHERE id = ?`, old, id); err != nil {
+			t.Fatalf("backdate poll %d: %v", id, err)
+		}
+	}
+
+	budgetsBefore := countRows(t, s, "budget_samples")
+	summaryBefore := countRows(t, s, "summary_samples")
+
+	n, err := s.Prune(ctx, 0)
+	if err != nil {
+		t.Fatalf("Prune() error = %v", err)
+	}
+	if n != 0 {
+		t.Errorf("Prune() rows = %d, want 0", n)
+	}
+	if got := countRows(t, s, "budget_samples"); got != budgetsBefore {
+		t.Errorf("budget_samples count = %d, want unchanged %d", got, budgetsBefore)
+	}
+	if got := countRows(t, s, "summary_samples"); got != summaryBefore {
+		t.Errorf("summary_samples count = %d, want unchanged %d", got, summaryBefore)
+	}
+
+	latestID := pollIDs[len(pollIDs)-1]
+	var n2 int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM budget_samples WHERE poll_id = ?`, latestID).Scan(&n2); err != nil {
+		t.Fatalf("count latest budget_samples: %v", err)
+	}
+	if n2 == 0 {
+		t.Error("latest poll's budget_samples rows were deleted")
+	}
+}
+
+func TestRecordMonthEndIdempotent(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	month := time.Now().UTC().Format("2006-01")
+
+	if err := s.RecordMonthEnd(ctx, month); err != nil {
+		t.Fatalf("RecordMonthEnd() 1 error = %v", err)
+	}
+	first := countRows(t, s, "month_end_balances")
+	if first != 2 {
+		t.Fatalf("month_end_balances count = %d, want 2", first)
+	}
+
+	if err := s.RecordMonthEnd(ctx, month); err != nil {
+		t.Fatalf("RecordMonthEnd() 2 error = %v", err)
+	}
+	second := countRows(t, s, "month_end_balances")
+	if second != first {
+		t.Errorf("month_end_balances count = %d after second call, want unchanged %d", second, first)
+	}
+}
+
+func TestRecordPollComputesBalanceDiffDeltas(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("seed RecordPoll() error = %v", err)
+	}
+
+	if _, err := s.db.ExecContext(ctx, `
+		INSERT INTO month_end_balances (month, account_id, balance, balance_in_base, exchange_rate, recorded_at)
+		VALUES ('2026-07', 1, 80000, 80000, 1.0, '2026-07-31T00:00:00Z'),
+		       ('2025-12', 1, 60000, 60000, 1.0, '2025-12-31T00:00:00Z')
+	`); err != nil {
+		t.Fatalf("seed month_end_balances: %v", err)
+	}
+
+	r := samplePoll("ticker", 100000)
+	r.PrevMonth = "2026-07"
+	r.YearStartMonth = "2025-12"
+	pollID, err := s.RecordPoll(ctx, r)
+	if err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	var mtd, ytd sql.NullInt64
+	if err := s.db.QueryRow(`
+		SELECT mtd_delta_balance, ytd_delta_balance FROM balance_samples WHERE poll_id = ? AND account_id = 1
+	`, pollID).Scan(&mtd, &ytd); err != nil {
+		t.Fatalf("query balance_samples: %v", err)
+	}
+	if !mtd.Valid || mtd.Int64 != 20000 {
+		t.Errorf("mtd_delta_balance = %+v, want valid 20000", mtd)
+	}
+	if !ytd.Valid || ytd.Int64 != 40000 {
+		t.Errorf("ytd_delta_balance = %+v, want valid 40000", ytd)
+	}
+}
+
+func TestRecordPollBalanceDiffNullWithoutReference(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	r := samplePoll("startup", 100000)
+	r.PrevMonth = "2026-07"
+	r.YearStartMonth = "2025-12"
+	pollID, err := s.RecordPoll(ctx, r)
+	if err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	var mtd, ytd sql.NullInt64
+	if err := s.db.QueryRow(`
+		SELECT mtd_delta_balance, ytd_delta_balance FROM balance_samples WHERE poll_id = ? AND account_id = 1
+	`, pollID).Scan(&mtd, &ytd); err != nil {
+		t.Fatalf("query balance_samples: %v", err)
+	}
+	if mtd.Valid {
+		t.Errorf("mtd_delta_balance = %+v, want invalid", mtd)
+	}
+	if ytd.Valid {
+		t.Errorf("ytd_delta_balance = %+v, want invalid", ytd)
+	}
+}
+
 func TestPollErrorNeverContainsKey(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

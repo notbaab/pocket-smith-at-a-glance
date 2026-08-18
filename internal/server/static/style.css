@@ -212,6 +212,33 @@ section {
   color: var(--negative);
 }
 
+.account-delta.unknown {
+  color: var(--muted);
+}
+
+.delta-source-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.delta-source-form select {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.delta-source-form button {
+  padding: 0.3rem 0.6rem;
+  font-size: 0.8rem;
+}
+
 .summary-period {
   color: var(--muted);
   font-size: 0.8rem;

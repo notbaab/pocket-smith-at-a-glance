@@ -84,10 +84,18 @@ func (s *Store) RecordPoll(ctx context.Context, r PollResult) (int64, error) {
 	}
 
 	for _, b := range r.Balances {
+		mtdDeltaBalance, err := referenceBalanceDelta(ctx, tx, b.AccountID, r.PrevMonth, b.Balance)
+		if err != nil {
+			return 0, err
+		}
+		ytdDeltaBalance, err := referenceBalanceDelta(ctx, tx, b.AccountID, r.YearStartMonth, b.Balance)
+		if err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO balance_samples (poll_id, account_id, balance, balance_in_base, exchange_rate, balance_date, mtd_delta, ytd_delta)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, pollID, b.AccountID, b.Balance, b.BalanceInBase, b.ExchangeRate, b.BalanceDate, b.MTDDelta, b.YTDDelta); err != nil {
+			INSERT INTO balance_samples (poll_id, account_id, balance, balance_in_base, exchange_rate, balance_date, mtd_delta, ytd_delta, mtd_delta_balance, ytd_delta_balance)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, pollID, b.AccountID, b.Balance, b.BalanceInBase, b.ExchangeRate, b.BalanceDate, b.MTDDelta, b.YTDDelta, mtdDeltaBalance, ytdDeltaBalance); err != nil {
 			return 0, err
 		}
 	}
@@ -117,6 +125,23 @@ func (s *Store) RecordPoll(ctx context.Context, r PollResult) (int64, error) {
 	return pollID, nil
 }
 
+func referenceBalanceDelta(ctx context.Context, tx *sql.Tx, accountID int64, month string, currentBalance int64) (sql.NullInt64, error) {
+	if month == "" {
+		return sql.NullInt64{}, nil
+	}
+	var reference int64
+	err := tx.QueryRowContext(ctx, `
+		SELECT balance FROM month_end_balances WHERE account_id = ? AND month = ?
+	`, accountID, month).Scan(&reference)
+	if err == sql.ErrNoRows {
+		return sql.NullInt64{}, nil
+	}
+	if err != nil {
+		return sql.NullInt64{}, err
+	}
+	return sql.NullInt64{Int64: currentBalance - reference, Valid: true}, nil
+}
+
 func (s *Store) SetMeta(ctx context.Context, tx *sql.Tx, key, value string) error {
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO meta (key, value) VALUES (?, ?)
@@ -126,5 +151,72 @@ func (s *Store) SetMeta(ctx context.Context, tx *sql.Tx, key, value string) erro
 }
 
 func (s *Store) RecordMonthEnd(ctx context.Context, month string) error {
-	return nil
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var existing int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM month_end_balances WHERE month = ?`, month).Scan(&existing); err != nil {
+		return err
+	}
+	if existing > 0 {
+		return tx.Commit()
+	}
+
+	var lastPollID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT MAX(id) FROM polls WHERE ok = 1 AND substr(started_at, 1, 7) = ?
+	`, month).Scan(&lastPollID); err != nil {
+		return err
+	}
+	if !lastPollID.Valid {
+		return tx.Commit()
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT account_id, balance, balance_in_base, exchange_rate
+		FROM balance_samples WHERE poll_id = ?
+	`, lastPollID.Int64)
+	if err != nil {
+		return err
+	}
+
+	type monthEndBalance struct {
+		accountID     int64
+		balance       int64
+		balanceInBase int64
+		exchangeRate  float64
+	}
+	var balances []monthEndBalance
+	for rows.Next() {
+		var b monthEndBalance
+		if err := rows.Scan(&b.accountID, &b.balance, &b.balanceInBase, &b.exchangeRate); err != nil {
+			rows.Close()
+			return err
+		}
+		balances = append(balances, b)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, b := range balances {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO month_end_balances (month, account_id, balance, balance_in_base, exchange_rate, recorded_at)
+			VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(month, account_id) DO UPDATE SET
+			  balance = excluded.balance,
+			  balance_in_base = excluded.balance_in_base,
+			  exchange_rate = excluded.exchange_rate,
+			  recorded_at = excluded.recorded_at
+		`, month, b.accountID, b.balance, b.balanceInBase, b.exchangeRate, now); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }

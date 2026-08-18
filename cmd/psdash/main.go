@@ -28,6 +28,7 @@ func main() {
 	allowAnyInterface := flag.Bool("allow-any-interface", false, "allow binding to all interfaces")
 	probe := flag.String("probe", "", "probe a PocketSmith endpoint: me, accounts, budget, budget_summary, transactions")
 	account := flag.Int64("account", 0, "account id, required for -probe transactions")
+	prune := flag.Bool("prune", false, "prune render-cache tables per the retention window and exit")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath, *allowAnyInterface)
@@ -50,6 +51,16 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		return
+	}
+
+	if *prune {
+		n, err := st.Prune(context.Background(), cfg.Retention.BudgetCacheDays)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("pruned %d rows\n", n)
 		return
 	}
 

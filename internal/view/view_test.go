@@ -174,6 +174,85 @@ func TestBuildYearDelta(t *testing.T) {
 	}
 }
 
+func TestBuildUsesSelectedDeltaSource(t *testing.T) {
+	snap := &store.Snapshot{
+		BaseCurrency: "NZD",
+		FetchedAt:    time.Now(),
+		Accounts: []store.AccountBalance{
+			{AccountID: 1, Title: "Checking", Currency: "NZD", Balance: 100000, BalanceInBase: 100000,
+				ExchangeRate: 1.0, BalanceDate: "2026-08-01", DeltaSource: "transactions",
+				MTDDelta: sql.NullInt64{Int64: 5000, Valid: true}, YTDDelta: sql.NullInt64{Int64: 20000, Valid: true},
+				MTDDeltaBalance: sql.NullInt64{Int64: 9999, Valid: true}, YTDDeltaBalance: sql.NullInt64{Int64: 8888, Valid: true}},
+			{AccountID: 2, Title: "Investment", Currency: "NZD", Balance: 200000, BalanceInBase: 200000,
+				ExchangeRate: 1.0, BalanceDate: "2026-08-01", DeltaSource: "balances",
+				MTDDelta: sql.NullInt64{}, YTDDelta: sql.NullInt64{},
+				MTDDeltaBalance: sql.NullInt64{Int64: 3000, Valid: true}, YTDDeltaBalance: sql.NullInt64{Int64: 15000, Valid: true}},
+		},
+	}
+	cfg := &config.Config{Location: time.UTC, RefreshInterval: 30 * time.Minute}
+
+	page := Build(snap, store.Health{LastOK: true}, cfg)
+
+	var checking, investment *AccountRow
+	for i := range page.Savings {
+		switch page.Savings[i].ID {
+		case 1:
+			checking = &page.Savings[i]
+		case 2:
+			investment = &page.Savings[i]
+		}
+	}
+	if checking == nil || investment == nil {
+		t.Fatalf("expected accounts 1 and 2, got %+v", page.Savings)
+	}
+
+	if !checking.HasMonthDelta || checking.MonthDelta.Minor != 5000 {
+		t.Errorf("checking MonthDelta = %+v (has=%v), want 5000", checking.MonthDelta, checking.HasMonthDelta)
+	}
+	if !checking.HasYearDelta || checking.YearDelta.Minor != 20000 {
+		t.Errorf("checking YearDelta = %+v (has=%v), want 20000", checking.YearDelta, checking.HasYearDelta)
+	}
+
+	if !investment.HasMonthDelta || investment.MonthDelta.Minor != 3000 {
+		t.Errorf("investment MonthDelta = %+v (has=%v), want 3000", investment.MonthDelta, investment.HasMonthDelta)
+	}
+	if !investment.HasYearDelta || investment.YearDelta.Minor != 15000 {
+		t.Errorf("investment YearDelta = %+v (has=%v), want 15000", investment.YearDelta, investment.HasYearDelta)
+	}
+
+	wantDelta := int64(5000 + 3000)
+	if page.SavingsDelta.Minor != wantDelta {
+		t.Errorf("SavingsDelta.Minor = %d, want %d", page.SavingsDelta.Minor, wantDelta)
+	}
+	wantYearDelta := int64(20000 + 15000)
+	if page.SavingsYearDelta.Minor != wantYearDelta {
+		t.Errorf("SavingsYearDelta.Minor = %d, want %d", page.SavingsYearDelta.Minor, wantYearDelta)
+	}
+}
+
+func TestBuildHasDeltaFlagsWhenMissing(t *testing.T) {
+	snap := &store.Snapshot{
+		BaseCurrency: "NZD",
+		FetchedAt:    time.Now(),
+		Accounts: []store.AccountBalance{
+			{AccountID: 1, Title: "Investment", Currency: "NZD", Balance: 100000, BalanceInBase: 100000,
+				ExchangeRate: 1.0, BalanceDate: "2026-08-01", DeltaSource: "balances"},
+		},
+	}
+	cfg := &config.Config{Location: time.UTC, RefreshInterval: 30 * time.Minute}
+
+	page := Build(snap, store.Health{LastOK: true}, cfg)
+	if len(page.Savings) != 1 {
+		t.Fatalf("len(Savings) = %d, want 1", len(page.Savings))
+	}
+	if page.Savings[0].HasMonthDelta {
+		t.Error("HasMonthDelta = true, want false when no balance-diff reference exists yet")
+	}
+	if page.Savings[0].HasYearDelta {
+		t.Error("HasYearDelta = true, want false when no balance-diff reference exists yet")
+	}
+}
+
 func TestBuildStaleFlag(t *testing.T) {
 	tests := []struct {
 		name      string

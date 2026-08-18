@@ -54,6 +54,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /accounts/{id}/hide", s.handleHideAccount)
 	mux.HandleFunc("POST /accounts/{id}/show", s.handleShowAccount)
 	mux.HandleFunc("POST /accounts/{id}/goal", s.handleSetGoal)
+	mux.HandleFunc("POST /accounts/{id}/delta-source", s.handleSetDeltaSource)
 	mux.Handle("GET /assets/", s.assets.Handler())
 	return mux
 }
@@ -168,6 +169,30 @@ func (s *Server) handleSetGoal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.store.SetAccountGoal(r.Context(), id, goal); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleSetDeltaSource(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad account id", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+
+	source := r.FormValue("source")
+	if source != "transactions" && source != "balances" {
+		http.Error(w, "bad delta source", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.store.SetAccountDeltaSource(r.Context(), id, source); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

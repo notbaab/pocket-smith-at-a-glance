@@ -19,6 +19,15 @@ func (s *Store) SetAccountHidden(ctx context.Context, accountID int64, hidden bo
 	return err
 }
 
+func (s *Store) SetAccountDeltaSource(ctx context.Context, accountID int64, source string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO account_prefs (account_id, delta_source, updated_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT(account_id) DO UPDATE SET delta_source = excluded.delta_source, updated_at = excluded.updated_at
+	`, accountID, source, time.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
 func (s *Store) SetAccountGoal(ctx context.Context, accountID int64, goal sql.NullInt64) error {
 	var g any
 	if goal.Valid {

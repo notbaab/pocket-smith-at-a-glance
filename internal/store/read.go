@@ -17,17 +17,20 @@ type Snapshot struct {
 }
 
 type AccountBalance struct {
-	AccountID     int64
-	Title         string
-	Currency      string
-	Balance       int64
-	BalanceInBase int64
-	ExchangeRate  float64
-	BalanceDate   string
-	MTDDelta      sql.NullInt64
-	YTDDelta      sql.NullInt64
-	Hidden        bool
-	Goal          sql.NullInt64
+	AccountID       int64
+	Title           string
+	Currency        string
+	Balance         int64
+	BalanceInBase   int64
+	ExchangeRate    float64
+	BalanceDate     string
+	MTDDelta        sql.NullInt64
+	YTDDelta        sql.NullInt64
+	MTDDeltaBalance sql.NullInt64
+	YTDDeltaBalance sql.NullInt64
+	Hidden          bool
+	Goal            sql.NullInt64
+	DeltaSource     string
 }
 
 type BudgetSample struct {
@@ -111,8 +114,9 @@ func (s *Store) LatestSnapshot(ctx context.Context) (*Snapshot, error) {
 
 func readAccountBalances(ctx context.Context, tx *sql.Tx, pollID int64) ([]AccountBalance, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT bs.account_id, a.title, a.currency, bs.balance, bs.balance_in_base, bs.exchange_rate, bs.balance_date, bs.mtd_delta, bs.ytd_delta,
-		       COALESCE(ap.hidden, 0), ap.goal
+		SELECT bs.account_id, a.title, a.currency, bs.balance, bs.balance_in_base, bs.exchange_rate, bs.balance_date,
+		       bs.mtd_delta, bs.ytd_delta, bs.mtd_delta_balance, bs.ytd_delta_balance,
+		       COALESCE(ap.hidden, 0), ap.goal, COALESCE(ap.delta_source, 'transactions')
 		FROM balance_samples bs
 		JOIN accounts a ON a.id = bs.account_id
 		LEFT JOIN account_prefs ap ON ap.account_id = bs.account_id
@@ -129,7 +133,8 @@ func readAccountBalances(ctx context.Context, tx *sql.Tx, pollID int64) ([]Accou
 		var ab AccountBalance
 		var hidden int
 		if err := rows.Scan(&ab.AccountID, &ab.Title, &ab.Currency, &ab.Balance, &ab.BalanceInBase,
-			&ab.ExchangeRate, &ab.BalanceDate, &ab.MTDDelta, &ab.YTDDelta, &hidden, &ab.Goal); err != nil {
+			&ab.ExchangeRate, &ab.BalanceDate, &ab.MTDDelta, &ab.YTDDelta, &ab.MTDDeltaBalance, &ab.YTDDeltaBalance,
+			&hidden, &ab.Goal, &ab.DeltaSource); err != nil {
 			return nil, err
 		}
 		ab.Hidden = hidden != 0

@@ -48,12 +48,19 @@
             </form>
           </div>
           <div class="account-balance">{{.Balance.String}}</div>
-          <div class="account-delta {{if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
-            {{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}} MTD
+          <div class="account-delta {{if not .HasMonthDelta}}unknown{{else if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
+            {{if .HasMonthDelta}}{{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}}{{else}}&mdash;{{end}} MTD
           </div>
-          <div class="account-delta {{if ge .YearDelta.Minor 0}}positive{{else}}negative{{end}}">
-            {{if ge .YearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.YearDelta.String}} YTD
+          <div class="account-delta {{if not .HasYearDelta}}unknown{{else if ge .YearDelta.Minor 0}}positive{{else}}negative{{end}}">
+            {{if .HasYearDelta}}{{if ge .YearDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.YearDelta.String}}{{else}}&mdash;{{end}} YTD
           </div>
+          <form method="post" action="/accounts/{{.ID}}/delta-source" class="delta-source-form">
+            <select name="source">
+              <option value="transactions" {{if eq .DeltaSource "transactions"}}selected{{end}}>Transactions</option>
+              <option value="balances" {{if eq .DeltaSource "balances"}}selected{{end}}>Balance diff</option>
+            </select>
+            <button type="submit">Set</button>
+          </form>
           {{if ne .GoalTarget.Minor 0}}
           <div class="goal-bar">
             <div class="goal-bar-fill" style="width: {{pct .GoalBarPct}}%"></div>

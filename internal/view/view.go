@@ -26,15 +26,18 @@ type Page struct {
 }
 
 type AccountRow struct {
-	ID          int
-	Label       string
-	Balance     money.Money
-	MonthDelta  money.Money
-	YearDelta   money.Money
-	BalanceDate time.Time
-	GoalTarget  money.Money
-	GoalPct     float64
-	GoalBarPct  float64
+	ID            int
+	Label         string
+	Balance       money.Money
+	MonthDelta    money.Money
+	HasMonthDelta bool
+	YearDelta     money.Money
+	HasYearDelta  bool
+	DeltaSource   string
+	BalanceDate   time.Time
+	GoalTarget    money.Money
+	GoalPct       float64
+	GoalBarPct    float64
 }
 
 type SummaryRow struct {
@@ -85,25 +88,33 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 			goalPct = float64(ab.Balance) / float64(goalTarget.Minor) * 100
 		}
 
+		mtd, ytd := ab.MTDDelta, ab.YTDDelta
+		if ab.DeltaSource == "balances" {
+			mtd, ytd = ab.MTDDeltaBalance, ab.YTDDeltaBalance
+		}
+
 		monthDelta := money.New(0, ab.Currency)
-		if ab.MTDDelta.Valid {
-			monthDelta = money.New(ab.MTDDelta.Int64, ab.Currency)
+		if mtd.Valid {
+			monthDelta = money.New(mtd.Int64, ab.Currency)
 		}
 		yearDelta := money.New(0, ab.Currency)
-		if ab.YTDDelta.Valid {
-			yearDelta = money.New(ab.YTDDelta.Int64, ab.Currency)
+		if ytd.Valid {
+			yearDelta = money.New(ytd.Int64, ab.Currency)
 		}
 
 		row := AccountRow{
-			ID:          int(ab.AccountID),
-			Label:       ab.Title,
-			Balance:     money.New(ab.Balance, ab.Currency),
-			MonthDelta:  monthDelta,
-			YearDelta:   yearDelta,
-			BalanceDate: parseDate(ab.BalanceDate),
-			GoalTarget:  goalTarget,
-			GoalPct:     goalPct,
-			GoalBarPct:  clamp(goalPct, 0, 100),
+			ID:            int(ab.AccountID),
+			Label:         ab.Title,
+			Balance:       money.New(ab.Balance, ab.Currency),
+			MonthDelta:    monthDelta,
+			HasMonthDelta: mtd.Valid,
+			YearDelta:     yearDelta,
+			HasYearDelta:  ytd.Valid,
+			DeltaSource:   ab.DeltaSource,
+			BalanceDate:   parseDate(ab.BalanceDate),
+			GoalTarget:    goalTarget,
+			GoalPct:       goalPct,
+			GoalBarPct:    clamp(goalPct, 0, 100),
 		}
 
 		if ab.Hidden {
@@ -114,12 +125,12 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 
 		savingsTotal = savingsTotal.Add(money.New(ab.BalanceInBase, snap.BaseCurrency))
 
-		if ab.MTDDelta.Valid {
-			amount := deltaInBaseCurrency(ab.MTDDelta.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
+		if mtd.Valid {
+			amount := deltaInBaseCurrency(mtd.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
 			savingsDelta = savingsDelta.Add(money.New(amount, snap.BaseCurrency))
 		}
-		if ab.YTDDelta.Valid {
-			amount := deltaInBaseCurrency(ab.YTDDelta.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
+		if ytd.Valid {
+			amount := deltaInBaseCurrency(ytd.Int64, ab.Currency, snap.BaseCurrency, ab.ExchangeRate)
 			savingsYearDelta = savingsYearDelta.Add(money.New(amount, snap.BaseCurrency))
 		}
 	}
