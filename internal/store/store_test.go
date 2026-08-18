@@ -257,6 +257,84 @@ func TestHealthConsecutiveFailures(t *testing.T) {
 	}
 }
 
+func TestAccountPrefsRoundTrip(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.RecordPoll(ctx, samplePoll("startup", 100000)); err != nil {
+		t.Fatalf("RecordPoll() error = %v", err)
+	}
+
+	snap, err := s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	for _, a := range snap.Accounts {
+		if a.Hidden {
+			t.Errorf("account %d Hidden = true before any prefs set", a.AccountID)
+		}
+		if a.Goal.Valid {
+			t.Errorf("account %d Goal = %+v, want invalid", a.AccountID, a.Goal)
+		}
+	}
+
+	if err := s.SetAccountHidden(ctx, 2, true); err != nil {
+		t.Fatalf("SetAccountHidden() error = %v", err)
+	}
+	if err := s.SetAccountGoal(ctx, 1, sql.NullInt64{Int64: 150000, Valid: true}); err != nil {
+		t.Fatalf("SetAccountGoal() error = %v", err)
+	}
+
+	snap, err = s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	var acct1, acct2 *AccountBalance
+	for i := range snap.Accounts {
+		switch snap.Accounts[i].AccountID {
+		case 1:
+			acct1 = &snap.Accounts[i]
+		case 2:
+			acct2 = &snap.Accounts[i]
+		}
+	}
+	if acct1 == nil || acct2 == nil {
+		t.Fatalf("expected accounts 1 and 2, got %+v", snap.Accounts)
+	}
+	if acct1.Hidden {
+		t.Error("account 1 Hidden = true, want false")
+	}
+	if !acct1.Goal.Valid || acct1.Goal.Int64 != 150000 {
+		t.Errorf("account 1 Goal = %+v, want valid 150000", acct1.Goal)
+	}
+	if !acct2.Hidden {
+		t.Error("account 2 Hidden = false, want true")
+	}
+	if acct2.Goal.Valid {
+		t.Errorf("account 2 Goal = %+v, want invalid", acct2.Goal)
+	}
+
+	if err := s.SetAccountHidden(ctx, 2, false); err != nil {
+		t.Fatalf("SetAccountHidden(restore) error = %v", err)
+	}
+	if err := s.SetAccountGoal(ctx, 1, sql.NullInt64{}); err != nil {
+		t.Fatalf("SetAccountGoal(clear) error = %v", err)
+	}
+
+	snap, err = s.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	for _, a := range snap.Accounts {
+		if a.AccountID == 2 && a.Hidden {
+			t.Error("account 2 Hidden = true after restore, want false")
+		}
+		if a.AccountID == 1 && a.Goal.Valid {
+			t.Errorf("account 1 Goal = %+v after clear, want invalid", a.Goal)
+		}
+	}
+}
+
 func TestPollErrorNeverContainsKey(t *testing.T) {
 	s := openTestStore(t)
 	ctx := context.Background()

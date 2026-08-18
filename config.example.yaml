@@ -4,13 +4,8 @@ db_path: "./data/psdash.db"
 refresh: "30m"
 timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 
-savings_accounts:
-  - id: 12345
-    label: "Emergency fund"
-    goal: 15000                    # optional; omit to hide the goal bar
-  - id: 67890
-    label: "House deposit"
-    goal: 60000
+# Accounts are discovered automatically from PocketSmith. Hide, show, and set
+# goals for individual accounts from the dashboard UI; nothing to configure here.
 
 budgets:
   hide_categories: []              # optional category IDs to omit from display

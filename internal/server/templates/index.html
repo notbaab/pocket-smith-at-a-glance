@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PocketSmith at a Glance</title>
+  <link rel="stylesheet" href="{{asset "style.css"}}">
+</head>
+<body>
+{{if .Waiting}}
+  <main class="waiting">
+    <h1>Waiting for first sync&hellip;</h1>
+    <p>The dashboard will appear once the first poll completes.</p>
+    {{if .Page.LastError}}<p class="error-banner">{{.Page.LastError}}</p>{{end}}
+  </main>
+{{else}}
+  <main>
+    <header>
+      <div class="savings-total">
+        <span class="label">Total savings</span>
+        <span class="value">{{.Page.SavingsTotal.String}}</span>
+      </div>
+      <div class="savings-delta {{if ge .Page.SavingsDelta.Minor 0}}positive{{else}}negative{{end}}">
+        {{if ge .Page.SavingsDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.Page.SavingsDelta.String}} this month
+      </div>
+      <div class="as-of">
+        as of <time id="as-of" datetime="{{.Page.FetchedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{shortDate .Page.FetchedAt}}</time>
+      </div>
+      <form method="post" action="/refresh" id="refresh-form">
+        <button type="submit">Refresh</button>
+      </form>
+      {{if .Page.Stale}}<div class="stale-banner">Data may be out of date</div>{{end}}
+      {{if .Page.LastError}}<div class="error-banner">{{.Page.LastError}}</div>{{end}}
+    </header>
+
+    <section class="savings">
+      <h2>Savings accounts</h2>
+      <div class="savings-grid">
+        {{range .Page.Savings}}
+        <div class="account-card">
+          <div class="account-card-head">
+            <div class="account-label">{{.Label}}</div>
+            <form method="post" action="/accounts/{{.ID}}/hide" class="hide-form">
+              <button type="submit" class="link-button">Hide</button>
+            </form>
+          </div>
+          <div class="account-balance">{{.Balance.String}}</div>
+          <div class="account-delta {{if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
+            {{if ge .MonthDelta.Minor 0}}&uarr;{{else}}&darr;{{end}} {{.MonthDelta.String}} MTD
+          </div>
+          {{if ne .GoalTarget.Minor 0}}
+          <div class="goal-bar">
+            <div class="goal-bar-fill" style="width: {{pct .GoalBarPct}}%"></div>
+          </div>
+          <div class="goal-caption">{{pct .GoalPct}}% of {{.GoalTarget.String}} goal</div>
+          {{end}}
+          <form method="post" action="/accounts/{{.ID}}/goal" class="goal-form">
+            <input type="hidden" name="currency" value="{{.Balance.Currency}}">
+            <input type="text" inputmode="decimal" name="goal" placeholder="Set goal amount">
+            <button type="submit">Save</button>
+          </form>
+        </div>
+        {{end}}
+      </div>
+      {{if .Page.Hidden}}
+      <details class="hidden-accounts">
+        <summary>Show hidden accounts ({{len .Page.Hidden}})</summary>
+        <div class="savings-grid">
+          {{range .Page.Hidden}}
+          <div class="account-card account-card-hidden">
+            <div class="account-card-head">
+              <div class="account-label">{{.Label}}</div>
+              <form method="post" action="/accounts/{{.ID}}/show" class="hide-form">
+                <button type="submit" class="link-button">Restore</button>
+              </form>
+            </div>
+            <div class="account-balance">{{.Balance.String}}</div>
+          </div>
+          {{end}}
+        </div>
+      </details>
+      {{end}}
+    </section>
+
+    <section class="summary">
+      <h2>Budget summary</h2>
+      <div class="summary-grid">
+        <div class="summary-card">
+          <div class="summary-label">Income</div>
+          <div class="summary-value">{{.Page.Summary.IncomeActual.String}} / {{.Page.Summary.IncomeForecast.String}}</div>
+          <div class="summary-period">{{shortDate .Page.Summary.PeriodStart}} &ndash; {{shortDate .Page.Summary.PeriodEnd}}</div>
+        </div>
+        <div class="summary-card">
+          <div class="summary-label">Expenses</div>
+          <div class="summary-value">{{.Page.Summary.ExpenseActual.String}} / {{.Page.Summary.ExpenseForecast.String}}</div>
+          <div class="summary-period">{{shortDate .Page.Summary.PeriodStart}} &ndash; {{shortDate .Page.Summary.PeriodEnd}}</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="budgets">
+      <h2>Budget categories</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Kind</th>
+            <th>Spent</th>
+            <th>Budgeted</th>
+            <th>Progress</th>
+            <th>Period</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Page.Budgets}}
+          <tr class="status-{{.Status}}">
+            <td>{{.Category}}</td>
+            <td>{{.Kind}}</td>
+            <td>{{.Actual.String}}</td>
+            <td>{{.Forecast.String}}</td>
+            <td>
+              <div class="bar"><div class="bar-fill" style="width: {{pct .BarPct}}%"></div></div>
+              {{pct .PctUsed}}%{{if eq .Status "over"}} <span class="over-marker">OVER</span>{{end}}
+            </td>
+            <td>{{shortDate .PeriodStart}} &ndash; {{shortDate .PeriodEnd}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </section>
+  </main>
+{{end}}
+<script src="{{asset "app.js"}}"></script>
+</body>
+</html>

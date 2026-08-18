@@ -12,12 +12,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-type SavingsAccount struct {
-	ID    int64   `yaml:"id"`
-	Label string  `yaml:"label"`
-	Goal  float64 `yaml:"goal"`
-}
-
 type Budgets struct {
 	HideCategories   []int64 `yaml:"hide_categories"`
 	HideZeroForecast bool    `yaml:"hide_zero_forecast"`
@@ -29,14 +23,13 @@ type Retention struct {
 }
 
 type Config struct {
-	Listen          string           `yaml:"listen"`
-	KeyFile         string           `yaml:"key_file"`
-	DBPath          string           `yaml:"db_path"`
-	Refresh         string           `yaml:"refresh"`
-	Timezone        string           `yaml:"timezone"`
-	SavingsAccounts []SavingsAccount `yaml:"savings_accounts"`
-	Budgets         Budgets          `yaml:"budgets"`
-	Retention       Retention        `yaml:"retention"`
+	Listen    string    `yaml:"listen"`
+	KeyFile   string    `yaml:"key_file"`
+	DBPath    string    `yaml:"db_path"`
+	Refresh   string    `yaml:"refresh"`
+	Timezone  string    `yaml:"timezone"`
+	Budgets   Budgets   `yaml:"budgets"`
+	Retention Retention `yaml:"retention"`
 
 	RefreshInterval time.Duration  `yaml:"-"`
 	Location        *time.Location `yaml:"-"`
@@ -98,10 +91,6 @@ func Load(path string, allowAnyInterface bool) (*Config, error) {
 	}
 	cfg.Location = loc
 
-	if len(cfg.SavingsAccounts) == 0 {
-		return nil, fmt.Errorf("savings_accounts must not be empty")
-	}
-
 	host, _, err := net.SplitHostPort(cfg.Listen)
 	if err != nil {
 		return nil, fmt.Errorf("invalid listen address %q: %w", cfg.Listen, err)
@@ -110,20 +99,5 @@ func Load(path string, allowAnyInterface bool) (*Config, error) {
 		return nil, fmt.Errorf("listen %q binds all interfaces; pass --allow-any-interface to override", cfg.Listen)
 	}
 
-	for _, sa := range cfg.SavingsAccounts {
-		if sa.ID == 0 {
-			return nil, fmt.Errorf("savings account %q has no id", sa.Label)
-		}
-	}
-
 	return &cfg, nil
-}
-
-func (c *Config) Savings(id int64) (SavingsAccount, bool) {
-	for _, sa := range c.SavingsAccounts {
-		if sa.ID == id {
-			return sa, true
-		}
-	}
-	return SavingsAccount{}, false
 }

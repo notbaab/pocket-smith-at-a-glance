@@ -28,10 +28,6 @@ key_file: "./key"
 db_path: "./data/psdash.db"
 refresh: "30m"
 timezone: "Pacific/Auckland"
-savings_accounts:
-  - id: 12345
-    label: "Emergency fund"
-    goal: 15000
 budgets:
   hide_categories: []
   hide_zero_forecast: true
@@ -88,28 +84,6 @@ func TestLoadInvalidRefresh(t *testing.T) {
 
 	if _, err := Load(path, false); err == nil {
 		t.Fatal("Load() with invalid refresh, want error")
-	}
-}
-
-func TestLoadEmptySavingsAccounts(t *testing.T) {
-	body := `
-listen: "127.0.0.1:8080"
-key_file: "./key"
-db_path: "./data/psdash.db"
-refresh: "30m"
-timezone: "Pacific/Auckland"
-savings_accounts: []
-budgets:
-  hide_categories: []
-  hide_zero_forecast: true
-  hide_transfers: true
-retention:
-  budget_cache_days: 90
-`
-	path := writeFiles(t, body, "secret-key")
-
-	if _, err := Load(path, false); err == nil {
-		t.Fatal("Load() with empty savings_accounts, want error")
 	}
 }
 

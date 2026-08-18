@@ -52,8 +52,10 @@ internal/store/migrate.go
 internal/store/write.go
 internal/store/read.go
 internal/store/prune.go
+internal/store/prefs.go
 internal/store/store_test.go
 internal/store/migrations/0001_init.sql
+internal/store/migrations/0002_account_prefs.sql
 internal/poller/poller.go
 internal/poller/transform.go
 internal/poller/transform_test.go
@@ -255,12 +257,6 @@ expected to print only `comment-check done`.
 ```go
 package config
 
-type SavingsAccount struct {
-	ID    int64   `yaml:"id"`
-	Label string  `yaml:"label"`
-	Goal  float64 `yaml:"goal"`
-}
-
 type Budgets struct {
 	HideCategories   []int64 `yaml:"hide_categories"`
 	HideZeroForecast bool    `yaml:"hide_zero_forecast"`
@@ -272,14 +268,13 @@ type Retention struct {
 }
 
 type Config struct {
-	Listen          string           `yaml:"listen"`
-	KeyFile         string           `yaml:"key_file"`
-	DBPath          string           `yaml:"db_path"`
-	Refresh         string           `yaml:"refresh"`
-	Timezone        string           `yaml:"timezone"`
-	SavingsAccounts []SavingsAccount `yaml:"savings_accounts"`
-	Budgets         Budgets          `yaml:"budgets"`
-	Retention       Retention        `yaml:"retention"`
+	Listen    string    `yaml:"listen"`
+	KeyFile   string    `yaml:"key_file"`
+	DBPath    string    `yaml:"db_path"`
+	Refresh   string    `yaml:"refresh"`
+	Timezone  string    `yaml:"timezone"`
+	Budgets   Budgets   `yaml:"budgets"`
+	Retention Retention `yaml:"retention"`
 
 	RefreshInterval time.Duration `yaml:"-"`
 	Location        *time.Location `yaml:"-"`
@@ -287,9 +282,13 @@ type Config struct {
 }
 
 func Load(path string, allowAnyInterface bool) (*Config, error)
-
-func (c *Config) Savings(id int64) (SavingsAccount, bool)
 ```
+
+> **Revised after Stage 8.** The account list is no longer configured — every
+> PocketSmith account is discovered on each poll, and which ones show (plus their
+> savings goals) is UI state stored in the `account_prefs` table (`internal/store`),
+> not config. `SavingsAccount`, `Config.SavingsAccounts`, and `Config.Savings(id)` were
+> removed accordingly; see `internal/store/prefs.go` and `internal/view/view.go`.
 
 `Load` must, in this order:
 
@@ -303,13 +302,9 @@ func (c *Config) Savings(id int64) (SavingsAccount, bool)
    **Never** put `c.Key` in an error message.
 6. `time.ParseDuration(c.Refresh)`; error if `<= 0`.
 7. `time.LoadLocation(c.Timezone)`.
-8. Error if `len(c.SavingsAccounts) == 0`.
-9. Error if the host part of `Listen` is `0.0.0.0` or empty and `!allowAnyInterface`,
+8. Error if the host part of `Listen` is `0.0.0.0` or empty and `!allowAnyInterface`,
    with message `listen %q binds all interfaces; pass --allow-any-interface to override`.
    Use `net.SplitHostPort`.
-10. Error if any savings account has `ID == 0`.
-
-`Savings(id)` returns the configured entry for an account ID.
 
 ### `internal/config/config_test.go`
 
@@ -320,7 +315,6 @@ Use `t.TempDir()`. Write a config file and a key file, then assert:
 - `listen: "0.0.0.0:8080"` errors unless `allowAnyInterface` is true.
 - `timezone: "Not/AZone"` errors.
 - `refresh: "banana"` errors.
-- Empty `savings_accounts` errors.
 - A config with an unknown top-level key errors.
 - **No error message from any failing case contains the key file's contents.** Write the
   key as the literal `SUPERSECRET` and assert `!strings.Contains(err.Error(), "SUPERSECRET")`.
@@ -847,7 +841,7 @@ Pure functions, no network, no database. This is the most test-heavy stage.
 ```go
 package poller
 
-func transformAccounts(accts []pocketsmith.Account, base string, cfg *config.Config, mtd map[int64]int64) ([]store.AccountRow, []store.BalanceRow)
+func transformAccounts(accts []pocketsmith.Account, base string, mtd map[int64]int64) ([]store.AccountRow, []store.BalanceRow)
 
 func transformBudget(pkgs []pocketsmith.BudgetPackage, base string) ([]store.CategoryRow, []store.BudgetRow)
 
@@ -856,14 +850,20 @@ func transformSummary(s *pocketsmith.BudgetSummary, base string) *store.SummaryR
 func sumTransactions(txs []pocketsmith.Transaction, currency string) int64
 ```
 
+> **Revised after Stage 8.** `transformAccounts` no longer takes `cfg`. With the account
+> list moved out of config, the poller fetches transactions and computes `mtd` for every
+> account returned by `client.Accounts`, not a configured subset — see
+> `internal/poller/poller.go`.
+
 ### Rules, each of which needs a test
 
 1. `money.FromFloat(a.CurrentBalance, a.CurrencyCode)` for `balance`;
    `money.FromFloat(a.CurrentBalanceInBaseCurrency, base)` for `balance_in_base`.
 2. `exchange_rate`: if `a.CurrentBalanceExchangeRate == nil` **or** `a.CurrencyCode == base`,
    store `1.0`. Otherwise store the pointer's value. Never store `0`.
-3. `mtd_delta` is set only for account IDs present in `cfg.SavingsAccounts`; everything
-   else gets `sql.NullInt64{Valid: false}`.
+3. `mtd_delta` is set for every account ID present in the `mtd` map (built by the poller
+   from a transactions fetch per account — see revision note below); everything else
+   gets `sql.NullInt64{Valid: false}`.
 4. For each `BudgetPackage`, handle `Income` and `Expense` independently. A nil side is
    skipped, not defaulted.
 5. Within a side, select the period where `Current == true`. **If no period is current,
@@ -1063,12 +1063,16 @@ Rules:
 
 - `FetchedAt` = `snap.FetchedAt.In(cfg.Location)`.
 - `Stale` = `time.Since(snap.FetchedAt) > 2*cfg.RefreshInterval`.
-- `Savings` contains **only** accounts listed in `cfg.SavingsAccounts`, in config order.
-  `Label` is the config label, falling back to `snap` title when empty.
-- `SavingsTotal` sums `BalanceInBase` in the base currency. `SavingsDelta` sums
-  `MTDDelta` — but only where `Valid`, and **only for accounts already in the base
-  currency**; for a foreign account, convert with the stored `ExchangeRate`:
-  `int64(math.Round(float64(minor) * rate))`. Do not sum raw balances across currencies.
+- Every account in `snap.Accounts` is split into `Savings` (visible) or `Hidden`, based
+  on `AccountBalance.Hidden` (sourced from `account_prefs`, not config). `Label` is
+  always `snap` title — there is no config override anymore.
+- `SavingsTotal` sums `BalanceInBase` in the base currency **over visible accounts
+  only**. `SavingsDelta` sums `MTDDelta` the same way — but only where `Valid`, and
+  **only for accounts already in the base currency**; for a foreign account, convert
+  with the stored `ExchangeRate`: `int64(math.Round(float64(minor) * rate))`. Do not sum
+  raw balances across currencies, and do not include hidden accounts in either sum.
+- `GoalTarget` comes from `AccountBalance.Goal` (`account_prefs.goal`, minor units,
+  account currency) — zero value means no goal set.
 - `GoalPct = float64(Balance.Minor) / float64(GoalTarget.Minor) * 100` when the goal is
   non-zero, else `0`. `GoalBarPct` is that value clamped to `[0, 100]`.
 - Budget filtering, applied here and never in SQL, in this order:
@@ -1081,7 +1085,15 @@ Rules:
 - `LastError` is `h.LastError` when `!h.LastOK`, else `""`.
 
 Tests: `TestBuildSortsOverBudgetFirst`, `TestBuildClampsBars`, `TestBuildHidesFiltered`,
-`TestBuildConvertsForeignDelta`, `TestBuildStaleFlag`.
+`TestBuildConvertsForeignDelta`, `TestBuildSplitsHiddenAccounts`, `TestBuildStaleFlag`.
+
+> **Revised after Stage 8.** Account curation moved from config to a UI-editable
+> `account_prefs` table (hide/show/goal), with three new routes:
+> `POST /accounts/{id}/hide`, `/show`, `/goal`. See `internal/store/prefs.go`,
+> `internal/store/migrations/0002_account_prefs.sql`, and the handlers in
+> `internal/server/server.go`. `SPEC.md` §Configuration, §Schema, §HTTP surface, and
+> §View layer reflect the new design; treat those sections, not the code blocks
+> originally pinned here, as authoritative for this area going forward.
 
 ### 8b — `internal/server/assets.go`
 

@@ -5,7 +5,6 @@ import (
 	"os"
 	"testing"
 
-	"github.com/notbaab/psdash/internal/config"
 	"github.com/notbaab/psdash/internal/pocketsmith"
 )
 
@@ -92,9 +91,7 @@ func TestTransformAccountsExchangeRate(t *testing.T) {
 		{ID: 1, Title: "Checking", CurrencyCode: "usd", CurrentBalanceExchangeRate: nil},
 		{ID: 2, Title: "Foreign", CurrencyCode: "gbp", CurrentBalanceExchangeRate: &rate},
 	}
-	cfg := &config.Config{}
-
-	_, balances := transformAccounts(accts, "usd", cfg, nil)
+	_, balances := transformAccounts(accts, "usd", nil)
 	byID := map[int64]float64{}
 	for _, b := range balances {
 		byID[b.AccountID] = b.ExchangeRate
@@ -107,21 +104,20 @@ func TestTransformAccountsExchangeRate(t *testing.T) {
 	}
 }
 
-func TestTransformAccountsMTDOnlyForConfigured(t *testing.T) {
+func TestTransformAccountsMTDOnlyWhenPresentInMap(t *testing.T) {
 	accts := []pocketsmith.Account{
 		{ID: 1, Title: "Savings", CurrencyCode: "usd"},
 		{ID: 2, Title: "Checking", CurrencyCode: "usd"},
 	}
-	cfg := &config.Config{SavingsAccounts: []config.SavingsAccount{{ID: 1, Label: "Savings"}}}
 	mtd := map[int64]int64{1: 500}
 
-	_, balances := transformAccounts(accts, "usd", cfg, mtd)
+	_, balances := transformAccounts(accts, "usd", mtd)
 	validCount := 0
 	for _, b := range balances {
 		if b.MTDDelta.Valid {
 			validCount++
 			if b.AccountID != 1 {
-				t.Errorf("MTDDelta.Valid on unconfigured account %d", b.AccountID)
+				t.Errorf("MTDDelta.Valid on account %d not present in mtd map", b.AccountID)
 			}
 		}
 	}
@@ -145,9 +141,7 @@ func TestTransformNonBaseCurrency(t *testing.T) {
 	accts := []pocketsmith.Account{
 		{ID: 1, Title: "US Savings", CurrencyCode: "usd", CurrentBalance: 100, CurrentBalanceInBaseCurrency: 150},
 	}
-	cfg := &config.Config{}
-
-	rows, balances := transformAccounts(accts, "nzd", cfg, nil)
+	rows, balances := transformAccounts(accts, "nzd", nil)
 	if rows[0].Currency != "USD" {
 		t.Errorf("AccountRow.Currency = %q, want USD", rows[0].Currency)
 	}

@@ -1,0 +1,218 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"html/template"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/notbaab/psdash/internal/config"
+	"github.com/notbaab/psdash/internal/money"
+	"github.com/notbaab/psdash/internal/poller"
+	"github.com/notbaab/psdash/internal/store"
+	"github.com/notbaab/psdash/internal/view"
+)
+
+type Server struct {
+	cfg    *config.Config
+	store  *store.Store
+	poller *poller.Poller
+	assets *Assets
+	tmpl   *template.Template
+	dev    bool
+}
+
+func New(cfg *config.Config, st *store.Store, p *poller.Poller, dev bool) (*Server, error) {
+	assets, err := NewAssets(dev)
+	if err != nil {
+		return nil, err
+	}
+
+	s := &Server{cfg: cfg, store: st, poller: p, assets: assets, dev: dev}
+
+	if !dev {
+		tmpl, err := s.parseTemplates()
+		if err != nil {
+			return nil, err
+		}
+		s.tmpl = tmpl
+	}
+
+	return s, nil
+}
+
+func (s *Server) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("POST /refresh", s.handleRefresh)
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("POST /accounts/{id}/hide", s.handleHideAccount)
+	mux.HandleFunc("POST /accounts/{id}/show", s.handleShowAccount)
+	mux.HandleFunc("POST /accounts/{id}/goal", s.handleSetGoal)
+	mux.Handle("GET /assets/", s.assets.Handler())
+	return mux
+}
+
+func (s *Server) parseTemplates() (*template.Template, error) {
+	funcs := template.FuncMap{
+		"asset":     s.assets.Path,
+		"pct":       pct,
+		"shortDate": shortDate,
+	}
+	if s.dev {
+		return template.New("index.html").Funcs(funcs).ParseFiles("internal/server/templates/index.html")
+	}
+	return template.New("index.html").Funcs(funcs).ParseFS(templateFS, "templates/*.html")
+}
+
+type pageData struct {
+	Waiting bool
+	Page    view.Page
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	snap, err := s.store.LatestSnapshot(ctx)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h, err := s.store.Health(ctx)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	var data pageData
+	if !snap.HasData {
+		data.Waiting = true
+		if !h.LastOK {
+			data.Page.LastError = h.LastError
+		}
+	} else {
+		data.Page = view.Build(snap, h, s.cfg)
+	}
+
+	tmpl := s.tmpl
+	if s.dev {
+		tmpl, err = s.parseTemplates()
+		if err != nil {
+			http.Error(w, "template error", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
+		slog.Error("render index", "err", err)
+	}
+}
+
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	s.poller.Trigger()
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleHideAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad account id", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.SetAccountHidden(r.Context(), id, true); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleShowAccount(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad account id", http.StatusBadRequest)
+		return
+	}
+	if err := s.store.SetAccountHidden(r.Context(), id, false); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *Server) handleSetGoal(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad account id", http.StatusBadRequest)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+
+	var goal sql.NullInt64
+	raw := strings.TrimSpace(r.FormValue("goal"))
+	if raw != "" {
+		amount, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			http.Error(w, "bad goal amount", http.StatusBadRequest)
+			return
+		}
+		goal = sql.NullInt64{Int64: money.FromFloat(amount, r.FormValue("currency")).Minor, Valid: true}
+	}
+
+	if err := s.store.SetAccountGoal(r.Context(), id, goal); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+type healthResponse struct {
+	LastPollAt          string `json:"last_poll_at"`
+	AgeSeconds          int64  `json:"age_seconds"`
+	OK                  bool   `json:"ok"`
+	ConsecutiveFailures int    `json:"consecutive_failures"`
+	LastError           string `json:"last_error"`
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	h, err := s.store.Health(r.Context())
+	if err != nil {
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(healthResponse{})
+		return
+	}
+
+	resp := healthResponse{
+		OK:                  h.LastOK,
+		ConsecutiveFailures: h.ConsecutiveFailures,
+		LastError:           h.LastError,
+	}
+	if h.HasPolls {
+		resp.LastPollAt = h.LastPollAt.UTC().Format(time.RFC3339)
+		resp.AgeSeconds = int64(time.Since(h.LastPollAt).Seconds())
+	}
+
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(resp)
+}
+
+func pct(v float64) string {
+	return strconv.Itoa(int(math.Round(v)))
+}
+
+func shortDate(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format("2 Jan 2006")
+}

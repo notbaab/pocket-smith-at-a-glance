@@ -4,18 +4,27 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/notbaab/psdash/internal/config"
 	"github.com/notbaab/psdash/internal/pocketsmith"
+	"github.com/notbaab/psdash/internal/poller"
+	"github.com/notbaab/psdash/internal/server"
+	"github.com/notbaab/psdash/internal/store"
 )
 
 func main() {
 	configPath := flag.String("config", "./config.yaml", "path to config file")
+	dev := flag.Bool("dev", false, "serve templates and assets from disk for local development")
 	allowAnyInterface := flag.Bool("allow-any-interface", false, "allow binding to all interfaces")
 	probe := flag.String("probe", "", "probe a PocketSmith endpoint: me, accounts, budget, budget_summary, transactions")
 	account := flag.Int64("account", 0, "account id, required for -probe transactions")
@@ -27,6 +36,13 @@ func main() {
 		os.Exit(1)
 	}
 
+	st, err := store.Open(cfg.DBPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer st.Close()
+
 	client := pocketsmith.New(cfg.Key)
 
 	if *probe != "" {
@@ -35,6 +51,34 @@ func main() {
 			os.Exit(1)
 		}
 		return
+	}
+
+	p := poller.New(cfg, client, st)
+	srv, err := server.New(cfg, st, p, *dev)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go p.Run(ctx)
+
+	httpServer := &http.Server{Addr: cfg.Listen, Handler: srv.Routes()}
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("listen", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		slog.Error("shutdown", "err", err)
 	}
 }
 

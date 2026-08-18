@@ -111,16 +111,16 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 		return store.PollResult{}, err
 	}
 
-	mtd := make(map[int64]int64, len(p.cfg.SavingsAccounts))
-	for _, sa := range p.cfg.SavingsAccounts {
-		txs, err := p.client.Transactions(ctx, sa.ID, start, end)
+	mtd := make(map[int64]int64, len(accounts))
+	for _, a := range accounts {
+		txs, err := p.client.Transactions(ctx, a.ID, start, end)
 		if err != nil {
 			return store.PollResult{}, err
 		}
-		mtd[sa.ID] = sumTransactions(txs, accountCurrency(accounts, sa.ID, baseCurrency))
+		mtd[a.ID] = sumTransactions(txs, a.CurrencyCode)
 	}
 
-	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, p.cfg, mtd)
+	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, mtd)
 	categoryRows, budgetRows := transformBudget(budgetPkgs, baseCurrency)
 
 	result.Accounts = accountRows
@@ -130,15 +130,6 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	result.Summary = transformSummary(summary, baseCurrency)
 
 	return result, nil
-}
-
-func accountCurrency(accounts []pocketsmith.Account, id int64, fallback string) string {
-	for _, a := range accounts {
-		if a.ID == id {
-			return a.CurrencyCode
-		}
-	}
-	return fallback
 }
 
 func (p *Poller) resolveUser(ctx context.Context) (int64, string, error) {

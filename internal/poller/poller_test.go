@@ -18,7 +18,6 @@ import (
 )
 
 const testUserID = 900001
-const testSavingsAccountID = 1000006
 
 func readFixtureBytes(t *testing.T, name string) []byte {
 	t.Helper()
@@ -54,7 +53,7 @@ func newFixtureServer(t *testing.T, accountsStatus int) *httptest.Server {
 	mux.HandleFunc(fmt.Sprintf("/users/%d/budget_summary", testUserID), func(w http.ResponseWriter, r *http.Request) {
 		w.Write(summary)
 	})
-	mux.HandleFunc(fmt.Sprintf("/accounts/%d/transactions", testSavingsAccountID), func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/accounts/{id}/transactions", func(w http.ResponseWriter, r *http.Request) {
 		w.Write(txs)
 	})
 
@@ -79,7 +78,6 @@ func newTestPoller(t *testing.T, base string, key string) (*Poller, *store.Store
 	cfg := &config.Config{
 		RefreshInterval: time.Minute,
 		Location:        time.UTC,
-		SavingsAccounts: []config.SavingsAccount{{ID: testSavingsAccountID, Label: "Savings"}},
 	}
 
 	client := pocketsmith.New(key, base)

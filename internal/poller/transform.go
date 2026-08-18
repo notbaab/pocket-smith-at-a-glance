@@ -4,13 +4,12 @@ import (
 	"database/sql"
 	"strings"
 
-	"github.com/notbaab/psdash/internal/config"
 	"github.com/notbaab/psdash/internal/money"
 	"github.com/notbaab/psdash/internal/pocketsmith"
 	"github.com/notbaab/psdash/internal/store"
 )
 
-func transformAccounts(accts []pocketsmith.Account, base string, cfg *config.Config, mtd map[int64]int64) ([]store.AccountRow, []store.BalanceRow) {
+func transformAccounts(accts []pocketsmith.Account, base string, mtd map[int64]int64) ([]store.AccountRow, []store.BalanceRow) {
 	accountRows := make([]store.AccountRow, 0, len(accts))
 	balanceRows := make([]store.BalanceRow, 0, len(accts))
 
@@ -28,8 +27,8 @@ func transformAccounts(accts []pocketsmith.Account, base string, cfg *config.Con
 		}
 
 		var mtdDelta sql.NullInt64
-		if _, ok := cfg.Savings(a.ID); ok {
-			mtdDelta = sql.NullInt64{Int64: mtd[a.ID], Valid: true}
+		if v, ok := mtd[a.ID]; ok {
+			mtdDelta = sql.NullInt64{Int64: v, Valid: true}
 		}
 
 		balanceRows = append(balanceRows, store.BalanceRow{

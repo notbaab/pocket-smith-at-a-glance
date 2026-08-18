@@ -137,14 +137,6 @@ db_path: "./data/psdash.db"
 refresh: "30m"
 timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 
-savings_accounts:
-  - id: 12345
-    label: "Emergency fund"
-    goal: 15000                    # optional; omit to hide the goal bar
-  - id: 67890
-    label: "House deposit"
-    goal: 60000
-
 budgets:
   hide_categories: []              # optional category IDs to omit from display
   hide_zero_forecast: true         # skip categories with no budget set
@@ -162,11 +154,12 @@ retention:
 - Fail fast with a clear message on: unreadable key file, unparseable config, invalid
   timezone, invalid `refresh` duration, empty `savings_accounts`, `listen` of
   `0.0.0.0` without the override flag.
-- **Labels and goals live in config, not the database.** They are user intent, not
-  observed data. The database records what PocketSmith said; config records what we
-  want to call it and what we're aiming at. Changing a goal must never require a
-  migration or rewrite history.
 - Config is read once at startup. Changing it requires a restart. No hot reload.
+- **The account list is not configured.** Every account PocketSmith returns is
+  discovered automatically on each poll. Which ones show on the dashboard, and their
+  savings goals, are UI-editable and stored in `account_prefs` (see Schema) — visible
+  by default, hidden/restored per account, changes take effect immediately with no
+  restart.
 
 ---
 
@@ -287,6 +280,14 @@ CREATE TABLE summary_samples (
     period_end       TEXT NOT NULL
 );
 
+-- UI state, not observed data. hidden/goal are user intent set from the dashboard.
+CREATE TABLE account_prefs (
+    account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
+    hidden     INTEGER NOT NULL DEFAULT 0,
+    goal       INTEGER,           -- minor units, account currency; NULL = no goal
+    updated_at TEXT NOT NULL
+);
+
 -- ARCHIVE. Never pruned.
 CREATE TABLE month_end_balances (
     month      TEXT NOT NULL,          -- 'YYYY-MM', in the configured timezone
@@ -394,6 +395,9 @@ service is down for a week.
 | `POST /refresh` | Triggers a poll cycle; throttled to once per 60s; 303 back to `/` |
 | `GET /healthz` | JSON: last poll time, age in seconds, ok/failed, consecutive failures, last error |
 | `GET /assets/*` | Embedded CSS and JS |
+| `POST /accounts/{id}/hide` | Marks an account hidden; 303 back to `/` |
+| `POST /accounts/{id}/show` | Restores a hidden account; 303 back to `/` |
+| `POST /accounts/{id}/goal` | Sets (or clears, if `goal` is blank) an account's savings goal; 303 back to `/` |
 
 - Handlers query SQLite and render. They never call the PocketSmith API inline, under
   any condition, including the empty-database case. Page loads are always fast.
@@ -440,9 +444,10 @@ type Page struct {
     FetchedAt    time.Time      // in the configured timezone
     Stale        bool
     BaseCurrency string
-    SavingsTotal Money
-    SavingsDelta Money           // month to date, base currency
-    Savings      []AccountRow
+    SavingsTotal Money           // sum over visible (non-hidden) accounts only
+    SavingsDelta Money           // month to date, base currency, visible accounts only
+    Savings      []AccountRow    // visible accounts
+    Hidden       []AccountRow    // hidden accounts, for the "show hidden" disclosure
     Summary      SummaryRow
     Budgets      []BudgetRow
     LastError    string          // empty unless the most recent poll failed
@@ -450,11 +455,11 @@ type Page struct {
 
 type AccountRow struct {
     ID          int
-    Label       string           // config label, falls back to accounts.title
+    Label       string           // accounts.title; not configurable
     Balance     Money            // account currency
     MonthDelta  Money
     BalanceDate time.Time
-    GoalTarget  Money            // zero value == no goal configured
+    GoalTarget  Money            // zero value == no goal set (account_prefs.goal is NULL)
     GoalPct     float64          // raw, may exceed 100
     GoalBarPct  float64          // clamped 0..100 for the bar width
 }
@@ -481,6 +486,9 @@ Budget sort order: over-budget rows first, then by `PctUsed` descending. Apply
 `hide_categories`, `hide_zero_forecast`, and `hide_transfers` here, not in SQL — the
 database keeps everything; display filters what's shown.
 
+Account visibility works the same way: every polled account is split into `Savings` or
+`Hidden` by `account_prefs.hidden` here in the view layer, not in SQL.
+
 ---
 
 ## Rendering
@@ -499,8 +507,10 @@ Page order:
 
 1. **Header** — savings total in base currency, month-to-date delta with direction, "as
    of {time}", refresh button, stale banner when applicable.
-2. **Savings accounts** — one row per configured account: label, balance, MTD delta. If
-   a goal is configured, a progress bar with `balance / goal` and the remaining amount.
+2. **Savings accounts** — one row per visible account: label, balance, MTD delta, a
+   "hide" action, and an editable goal. If a goal is set, a progress bar with
+   `balance / goal` and the remaining amount. Hidden accounts collapse into a "show
+   hidden" disclosure with a "restore" action per account.
 3. **Budget summary** — income actual vs forecast, expense actual vs forecast, with the
    period dates.
 4. **Budget categories** — name, spent vs budgeted, progress bar, period dates. Colour
