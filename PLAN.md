@@ -1323,7 +1323,153 @@ prints only `EXIT=1`.
 
 ---
 
-## Stage 10 — Acceptance pass
+## Stage 10 — Delta source: transactions vs. balance-diff
+
+**Goal:** give every account a second way to compute MTD/YTD — a diff against our own
+stored balance history — and let the user pick per account which one the dashboard
+shows. This is what fixes accounts PocketSmith doesn't drive by transactions
+(investment, retirement, manually-valued accounts), which otherwise always read
+`0.00`/blank forever, no matter how long the service runs. It applies to every account,
+not just the ones that need it — a checking account can be switched to balance-diff too,
+the choice is purely a display preference.
+
+**Depends on Stage 9.** The reference points for a diff are `month_end_balances` rows,
+so this stage produces real balance-diff numbers only once `RecordMonthEnd` has actually
+written a row for an account — i.e. after the service has been polling across at least
+one month boundary for it. Before that, the balance-diff figures are honestly `NULL`
+(same principle Stage 9 already established for month-end derivation: a missing month is
+honest, a fabricated one is not). The transaction-counting numbers (`mtd_delta`/
+`ytd_delta` from Stage 8's revision) are unaffected and remain available immediately —
+that's still the better choice for accounts that *are* transaction-backed, since it
+isolates cashflow (deposits/withdrawals/interest) from balance-diff's "everything that
+changed the number," which for an investment account also includes market movement.
+
+### `internal/store/migrations/0004_delta_source.sql`
+
+```sql
+ALTER TABLE account_prefs ADD COLUMN delta_source TEXT NOT NULL DEFAULT 'transactions';
+ALTER TABLE balance_samples ADD COLUMN mtd_delta_balance INTEGER;
+ALTER TABLE balance_samples ADD COLUMN ytd_delta_balance INTEGER;
+```
+
+`delta_source` is `'transactions'` or `'balances'`. `mtd_delta_balance`/
+`ytd_delta_balance` live in `balance_samples` (the archive) right alongside `mtd_delta`/
+`ytd_delta` — same table, same nullability rules, computed once per poll and frozen, not
+recomputed at render time.
+
+### `store.PollResult` (`internal/store/store.go`)
+
+Two new fields, computed by the **poller** (which already knows `cfg.Location`), not by
+the store — the store stays timezone-ignorant:
+
+```go
+PrevMonth      string // YYYY-MM, the calendar month before "now" in cfg.Location
+YearStartMonth string // YYYY-MM, December of the previous year
+```
+
+`poller.fetch` sets these the same way it already derives `monthStart`/`yearStart` for
+the transactions call — pure `time.Date` arithmetic, no new API call, no new endpoint.
+
+### `store.BalanceRow` / `store.AccountBalance`
+
+Both gain `MTDDeltaBalance sql.NullInt64` and `YTDDeltaBalance sql.NullInt64`, mirroring
+`MTDDelta`/`YTDDelta` exactly.
+
+### `internal/store/write.go`
+
+Inside `RecordPoll`'s existing single transaction, for each balance row, before the
+`INSERT INTO balance_samples`, look up the two reference closing balances:
+
+```sql
+SELECT balance FROM month_end_balances WHERE account_id = ? AND month = ?
+```
+
+— once for `r.PrevMonth`, once for `r.YearStartMonth`. If a row exists,
+`mtd_delta_balance` / `ytd_delta_balance` = `b.Balance - reference`; if not, `NULL`. Add
+both columns to the existing `INSERT INTO balance_samples (...)` list. This is a read
+against our own DB from inside the write transaction — still confined to
+`internal/store`, and it's exactly why this stage needs Stage 9's `month_end_balances`
+to already be populated.
+
+### `internal/store/read.go`
+
+`readAccountBalances`'s query gains `bs.mtd_delta_balance, bs.ytd_delta_balance,
+COALESCE(ap.delta_source, 'transactions')` (the `ap` join already exists from Stage 8).
+`AccountBalance` gains the two `sql.NullInt64` fields plus `DeltaSource string`.
+
+### `internal/store/prefs.go`
+
+```go
+func (s *Store) SetAccountDeltaSource(ctx context.Context, accountID int64, source string) error
+```
+
+Same upsert shape as `SetAccountHidden`/`SetAccountGoal`. The store does not validate
+`source` — that's a boundary concern, enforced in the HTTP handler.
+
+### `internal/view/view.go`
+
+`AccountRow` gains `DeltaSource string` (so the template knows which mode is active and
+can render the toggle correctly). In `Build()`, `MonthDelta`/`YearDelta` — and the header
+`SavingsDelta`/`SavingsYearDelta` sums — read from `MTDDelta`/`YTDDelta` when
+`ab.DeltaSource == "transactions"` (the default), or `MTDDeltaBalance`/`YTDDeltaBalance`
+when `"balances"`. Whichever value backs a given account's row is also what feeds the
+header sum for that account specifically — the header must never silently mix sources
+across accounts.
+
+Open question for whoever implements this: today, a `NULL`/invalid delta renders as
+`0.00` (`Build` defaults to `money.New(0, ab.Currency)` before checking `.Valid`) — that
+already slightly understates "we have no data" as "no change," and gets more visible
+once balance-diff accounts routinely have `NULL` until their first month boundary.
+Decide then whether `AccountRow` needs an explicit `HasMonthDelta`/`HasYearDelta` bool so
+the template can render "—" instead of a misleading `0.00`.
+
+### `internal/server/server.go`
+
+New route: `POST /accounts/{id}/delta-source`, form field `source`. Validate it's
+`"transactions"` or `"balances"` (400 otherwise), call `store.SetAccountDeltaSource`,
+303 back to `/` — same plain-form-POST pattern as hide/show/goal.
+
+### `internal/server/templates/index.html`
+
+Each visible account card gets a small source toggle (match the existing goal-form
+style — a tiny form, no JS required) posting to `/accounts/{id}/delta-source`.
+
+### Tests
+
+- `TestRecordPollComputesBalanceDiffDeltas`: seed `month_end_balances` for an account at
+  both reference months, record a poll, assert `MTDDeltaBalance`/`YTDDeltaBalance` on the
+  resulting `AccountBalance` equal `balance - reference`.
+- `TestRecordPollBalanceDiffNullWithoutReference`: no `month_end_balances` rows exist for
+  an account → both come back `Valid == false`, not `0`.
+- `TestBuildUsesSelectedDeltaSource`: two accounts, one `delta_source = "transactions"`,
+  one `"balances"`, with different values for each source → `AccountRow.MonthDelta`/
+  `YearDelta` (and the header sums) reflect each account's own choice, not a global one.
+- `TestHandleSetDeltaSource`: `POST /accounts/{id}/delta-source` with `source=balances`
+  persists and is reflected on the next render; an invalid `source` value 400s.
+
+### Checkpoint 10
+
+```bash
+go test ./internal/store/ -run TestRecordPollComputesBalanceDiff -v
+go test ./internal/view/ -run TestBuildUsesSelectedDeltaSource -v
+go test ./internal/server/ -run TestHandleSetDeltaSource -v
+```
+
+Expected: all `PASS`. Then, by hand, against the real account: switch an investment or
+retirement account (one that's read `0.00` MTD/YTD since Stage 8) to `balances`. If
+`month_end_balances` doesn't have a row for it yet, either wait for a real month
+boundary or seed one by hand for a quick check:
+
+```bash
+sqlite3 ./data/psdash.db "INSERT INTO month_end_balances (month, account_id, balance, balance_in_base, exchange_rate, recorded_at) VALUES ('2026-07', <account_id>, <july-closing-balance-minor>, <same>, 1.0, datetime('now'));"
+```
+
+then trigger a refresh and confirm the account now shows a real, non-zero MTD instead of
+`0.00`.
+
+---
+
+## Stage 11 — Acceptance pass
 
 No new features. Walk `SPEC.md` §Acceptance checks in order and record the result of each.
 
@@ -1378,6 +1524,7 @@ anything that failed.
 | 7 | Poller | 4 tests incl. no-key-in-error |
 | 8 | View + server + templates | Dashboard renders; works with JS off |
 | 9 | Prune + month-end | `balance_samples` count unchanged across `-prune` |
-| 10 | Acceptance | `ACCEPTANCE.md` complete |
+| 10 | Delta source (transactions vs. balance-diff) | Balance-diff test trio passes; a seeded investment account shows a real MTD |
+| 11 | Acceptance | `ACCEPTANCE.md` complete |
 
 **Reminder for every stage: do not add code comments.**

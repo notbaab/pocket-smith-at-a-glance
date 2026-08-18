@@ -245,6 +245,8 @@ CREATE TABLE balance_samples (
     balance_date     TEXT NOT NULL,     -- YYYY-MM-DD, from current_balance_date
     mtd_delta        INTEGER,           -- minor units, account currency; NULL if no transaction data
     ytd_delta        INTEGER,           -- minor units, account currency; NULL if no transaction data
+    mtd_delta_balance INTEGER,          -- minor units, account currency; diff against month_end_balances; NULL until available
+    ytd_delta_balance INTEGER,          -- minor units, account currency; diff against month_end_balances; NULL until available
     PRIMARY KEY (poll_id, account_id)
 );
 CREATE INDEX balance_samples_account ON balance_samples (account_id, poll_id DESC);
@@ -283,10 +285,11 @@ CREATE TABLE summary_samples (
 
 -- UI state, not observed data. hidden/goal are user intent set from the dashboard.
 CREATE TABLE account_prefs (
-    account_id INTEGER PRIMARY KEY REFERENCES accounts(id),
-    hidden     INTEGER NOT NULL DEFAULT 0,
-    goal       INTEGER,           -- minor units, account currency; NULL = no goal
-    updated_at TEXT NOT NULL
+    account_id   INTEGER PRIMARY KEY REFERENCES accounts(id),
+    hidden       INTEGER NOT NULL DEFAULT 0,
+    goal         INTEGER,                              -- minor units, account currency; NULL = no goal
+    delta_source TEXT NOT NULL DEFAULT 'transactions',  -- 'transactions' | 'balances'
+    updated_at   TEXT NOT NULL
 );
 
 -- ARCHIVE. Never pruned.
@@ -393,6 +396,19 @@ nothing to sum, and no PocketSmith endpoint exposes historical balances for such
 accounts. `balance_samples` is the only place that history can come from, and only for
 periods the service was actually running and polling.
 
+**Balance-diff as a second, per-account source.** Every account's `balance_samples` also
+carries `mtd_delta_balance`/`ytd_delta_balance` — the same MTD/YTD change, computed
+instead by diffing the current balance against `month_end_balances` (the closing balance
+of the prior month, and of December of the prior year). This works for *any* account,
+including ones with no transactions, but only once `month_end_balances` has a row for it
+— i.e. after the service has polled across a month boundary. `account_prefs.delta_source`
+(`'transactions'` | `'balances'`) picks which one a given account's dashboard row (and
+its share of the header total) is computed from; it defaults to `'transactions'`. The two
+numbers can legitimately differ even for a transaction-backed account — transaction
+summing isolates cashflow, balance-diff captures everything that moved the number,
+market swings included — which is why this is a per-account choice, not an automatic
+fallback used only when transactions are empty.
+
 ---
 
 ## HTTP surface
@@ -406,6 +422,7 @@ periods the service was actually running and polling.
 | `POST /accounts/{id}/hide` | Marks an account hidden; 303 back to `/` |
 | `POST /accounts/{id}/show` | Restores a hidden account; 303 back to `/` |
 | `POST /accounts/{id}/goal` | Sets (or clears, if `goal` is blank) an account's savings goal; 303 back to `/` |
+| `POST /accounts/{id}/delta-source` | Sets whether an account's MTD/YTD comes from transactions or from a balance diff; 303 back to `/` |
 
 - Handlers query SQLite and render. They never call the PocketSmith API inline, under
   any condition, including the empty-database case. Page loads are always fast.
@@ -468,6 +485,7 @@ type AccountRow struct {
     Balance     Money            // account currency
     MonthDelta  Money
     YearDelta   Money
+    DeltaSource string           // "transactions" | "balances"; account_prefs.delta_source
     BalanceDate time.Time
     GoalTarget  Money            // zero value == no goal set (account_prefs.goal is NULL)
     GoalPct     float64          // raw, may exceed 100
