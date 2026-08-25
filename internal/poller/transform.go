@@ -130,21 +130,17 @@ func currentPeriod(periods []pocketsmith.BudgetPeriod) (pocketsmith.BudgetPeriod
 	return pocketsmith.BudgetPeriod{}, false
 }
 
-func sumTransactions(txs []pocketsmith.Transaction, currency string) int64 {
-	total := money.New(0, currency)
+// transactionRows converts API transactions to cache rows, fixing the amount to
+// minor units of the account currency at sync time.
+func transactionRows(txs []pocketsmith.Transaction, currency string) []store.TransactionRow {
+	rows := make([]store.TransactionRow, 0, len(txs))
 	for _, t := range txs {
-		total = total.Add(money.FromFloat(t.Amount, currency))
+		rows = append(rows, store.TransactionRow{
+			ID:        t.ID,
+			Date:      t.Date,
+			Amount:    money.FromFloat(t.Amount, currency).Minor,
+			UpdatedAt: t.UpdatedAt,
+		})
 	}
-	return total.Minor
-}
-
-func sumTransactionsSince(txs []pocketsmith.Transaction, currency, since string) int64 {
-	total := money.New(0, currency)
-	for _, t := range txs {
-		if t.Date < since {
-			continue
-		}
-		total = total.Add(money.FromFloat(t.Amount, currency))
-	}
-	return total.Minor
+	return rows
 }

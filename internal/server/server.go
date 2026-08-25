@@ -197,6 +197,11 @@ func (s *Server) handleSetDeltaSource(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	// Switching to transaction deltas needs a poll to sync the account's
+	// transactions; until one runs the account has no delta to show.
+	if source == "transactions" {
+		s.poller.Trigger()
+	}
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

@@ -12,6 +12,20 @@ import (
 	"github.com/notbaab/psdash/internal/store"
 )
 
+const (
+	// pollTimeout bounds a whole poll. A healthy poll takes 20-25s, and the
+	// client retries slow requests, so this leaves room for a few of those
+	// without letting a wedged poll run into the next tick.
+	pollTimeout = 5 * time.Minute
+	// fullSyncInterval is how often an account's transaction window is rebuilt
+	// from scratch. An updated_since sync never reports deletions, so only the
+	// rebuild drops transactions removed upstream.
+	fullSyncInterval = 24 * time.Hour
+	// deltaSourceBalances marks accounts whose MTD/YTD deltas are derived from
+	// month-end balance samples, so their transactions are never fetched.
+	deltaSourceBalances = "balances"
+)
+
 type Poller struct {
 	cfg        *config.Config
 	client     *pocketsmith.Client
@@ -62,7 +76,7 @@ func (p *Poller) Trigger() bool {
 
 func (p *Poller) pollOnce(ctx context.Context, reason string) {
 	started := time.Now()
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
 
 	result, err := p.fetch(cctx)
@@ -132,15 +146,9 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 		return store.PollResult{}, err
 	}
 
-	mtd := make(map[int64]int64, len(accounts))
-	ytd := make(map[int64]int64, len(accounts))
-	for _, a := range accounts {
-		txs, err := p.client.Transactions(ctx, a.ID, yearStart, end)
-		if err != nil {
-			return store.PollResult{}, err
-		}
-		ytd[a.ID] = sumTransactions(txs, a.CurrencyCode)
-		mtd[a.ID] = sumTransactionsSince(txs, a.CurrencyCode, monthStart)
+	mtd, ytd, err := p.syncDeltas(ctx, accounts, yearStart, monthStart, end)
+	if err != nil {
+		return store.PollResult{}, err
 	}
 
 	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, mtd, ytd)
@@ -153,6 +161,63 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	result.Summary = transformSummary(summary, baseCurrency)
 
 	return result, nil
+}
+
+// syncDeltas brings the local transaction cache up to date and sums the
+// month-to-date and year-to-date deltas from it. Accounts whose delta comes from
+// balance samples are skipped entirely — their transactions are never displayed.
+func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account, yearStart, monthStart, end string) (map[int64]int64, map[int64]int64, error) {
+	sources, err := p.store.AccountDeltaSources(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	mtd := make(map[int64]int64, len(accounts))
+	ytd := make(map[int64]int64, len(accounts))
+	for _, a := range accounts {
+		if sources[a.ID] == deltaSourceBalances {
+			continue
+		}
+		if err := p.syncAccount(ctx, a, yearStart, end); err != nil {
+			return nil, nil, err
+		}
+		y, err := p.store.SumTransactions(ctx, a.ID, yearStart, end)
+		if err != nil {
+			return nil, nil, err
+		}
+		m, err := p.store.SumTransactions(ctx, a.ID, monthStart, end)
+		if err != nil {
+			return nil, nil, err
+		}
+		ytd[a.ID] = y
+		mtd[a.ID] = m
+	}
+	return mtd, ytd, nil
+}
+
+// syncAccount refreshes one account's cached transactions, rebuilding the whole
+// window when it is due and otherwise fetching only what changed.
+func (p *Poller) syncAccount(ctx context.Context, a pocketsmith.Account, yearStart, end string) error {
+	state, err := p.store.TransactionSyncState(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+
+	now := time.Now()
+	if state.NeedsFullSync(yearStart, fullSyncInterval, now) {
+		txs, err := p.client.Transactions(ctx, a.ID, yearStart, end, "")
+		if err != nil {
+			return err
+		}
+		slog.Info("transaction full sync", "account", a.ID, "transactions", len(txs))
+		return p.store.ReplaceTransactionWindow(ctx, a.ID, yearStart, end, transactionRows(txs, a.CurrencyCode), now)
+	}
+
+	txs, err := p.client.Transactions(ctx, a.ID, yearStart, end, state.Watermark)
+	if err != nil {
+		return err
+	}
+	return p.store.ApplyTransactionUpdates(ctx, a.ID, end, transactionRows(txs, a.CurrencyCode))
 }
 
 func (p *Poller) resolveUser(ctx context.Context) (int64, string, error) {

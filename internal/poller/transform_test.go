@@ -126,27 +126,23 @@ func TestTransformAccountsMTDOnlyWhenPresentInMap(t *testing.T) {
 	}
 }
 
-func TestSumTransactions(t *testing.T) {
+func TestTransactionRows(t *testing.T) {
 	txs := []pocketsmith.Transaction{
-		{Amount: -12.34},
-		{Amount: 100.00},
+		{ID: 1, Date: "2026-01-15", Amount: -12.34, UpdatedAt: "2026-01-15T00:00:00Z"},
+		{ID: 2, Date: "2026-08-15", Amount: 100.00, UpdatedAt: "2026-08-15T00:00:00Z"},
 	}
-	got := sumTransactions(txs, "NZD")
-	if got != 8766 {
-		t.Errorf("sumTransactions() = %d, want 8766", got)
+	rows := transactionRows(txs, "NZD")
+	if len(rows) != 2 {
+		t.Fatalf("len(rows) = %d, want 2", len(rows))
 	}
-}
-
-func TestSumTransactionsSince(t *testing.T) {
-	txs := []pocketsmith.Transaction{
-		{Date: "2026-01-15", Amount: 100.00},
-		{Date: "2026-07-31", Amount: -20.00},
-		{Date: "2026-08-01", Amount: 50.00},
-		{Date: "2026-08-15", Amount: -12.34},
+	if rows[0].Amount != -1234 {
+		t.Errorf("rows[0].Amount = %d, want -1234", rows[0].Amount)
 	}
-	got := sumTransactionsSince(txs, "NZD", "2026-08-01")
-	if got != 3766 {
-		t.Errorf("sumTransactionsSince() = %d, want 3766", got)
+	if rows[1].Amount != 10000 {
+		t.Errorf("rows[1].Amount = %d, want 10000", rows[1].Amount)
+	}
+	if rows[0].ID != 1 || rows[0].Date != "2026-01-15" || rows[0].UpdatedAt != "2026-01-15T00:00:00Z" {
+		t.Errorf("rows[0] = %+v, want id/date/updated_at carried through", rows[0])
 	}
 }
 

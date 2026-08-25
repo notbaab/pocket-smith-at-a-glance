@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,10 +13,23 @@ import (
 	"time"
 )
 
+const (
+	// requestTimeout bounds a single attempt. PocketSmith regularly takes ten
+	// seconds or more to answer, so this is generous; the retry loop covers
+	// the requests that blow past it anyway.
+	requestTimeout = 30 * time.Second
+	// maxRetryAfter caps how long a Retry-After header can park us.
+	maxRetryAfter = 30 * time.Second
+	// maxBodyBytes bounds a single response body.
+	maxBodyBytes = 8 << 20
+)
+
 type Client struct {
-	base string
-	key  string
-	hc   *http.Client
+	base        string
+	key         string
+	hc          *http.Client
+	maxAttempts int
+	retryBase   time.Duration
 }
 
 func New(key string, base ...string) *Client {
@@ -26,7 +40,119 @@ func New(key string, base ...string) *Client {
 	return &Client{
 		base: b,
 		key:  key,
-		hc:   &http.Client{Timeout: 15 * time.Second},
+		// No client-level timeout: each attempt carries its own context
+		// deadline so the retry loop can tell a slow response from a
+		// cancelled poll.
+		hc:          &http.Client{},
+		maxAttempts: 3,
+		retryBase:   time.Second,
+	}
+}
+
+// SetRetryPolicy overrides the retry attempts and backoff base. Mainly for tests.
+func (c *Client) SetRetryPolicy(attempts int, base time.Duration) {
+	if attempts < 1 {
+		attempts = 1
+	}
+	c.maxAttempts = attempts
+	c.retryBase = base
+}
+
+// attempt performs one request and drains the body. Callers get the status and
+// headers even when reading the body fails.
+func (c *Client) attempt(ctx context.Context, u string) (int, http.Header, []byte, error) {
+	actx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(actx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	req.Header.Set("X-Developer-Key", c.key)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return resp.StatusCode, resp.Header, nil, err
+	}
+	return resp.StatusCode, resp.Header, body, nil
+}
+
+// fetch issues a GET at u, retrying transient failures (network errors,
+// per-attempt timeouts, 429 and 5xx) with exponential backoff. path is used
+// only for error messages.
+func (c *Client) fetch(ctx context.Context, path, u string) ([]byte, http.Header, error) {
+	var (
+		lastErr error
+		wait    time.Duration
+	)
+	for i := 0; i < c.maxAttempts; i++ {
+		if i > 0 {
+			if wait <= 0 {
+				wait = c.retryBase << (i - 1)
+			}
+			slog.Warn("pocketsmith retry", "path", path, "attempt", i+1, "wait", wait, "err", lastErr)
+			if err := sleep(ctx, wait); err != nil {
+				return nil, nil, fmt.Errorf("get %s: %w", path, err)
+			}
+			wait = 0
+		}
+
+		status, header, body, err := c.attempt(ctx, u)
+		switch {
+		case err != nil:
+			lastErr = fmt.Errorf("get %s: %w", path, err)
+			// The parent context is the poll deadline; once it is gone,
+			// retrying cannot succeed.
+			if ctx.Err() != nil {
+				return nil, nil, lastErr
+			}
+		case status == http.StatusOK:
+			return body, header, nil
+		case retryableStatus(status):
+			lastErr = fmt.Errorf("get %s: status %d", path, status)
+			wait = retryAfter(header.Get("Retry-After"))
+		default:
+			return nil, nil, fmt.Errorf("get %s: status %d", path, status)
+		}
+	}
+	return nil, nil, lastErr
+}
+
+func retryableStatus(status int) bool {
+	return status == http.StatusTooManyRequests || status >= 500
+}
+
+// retryAfter parses a Retry-After header expressed in seconds. Returns 0 when
+// absent, unparseable, or longer than maxRetryAfter.
+func retryAfter(header string) time.Duration {
+	secs, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || secs <= 0 {
+		return 0
+	}
+	d := time.Duration(secs) * time.Second
+	if d > maxRetryAfter {
+		return 0
+	}
+	return d
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
@@ -35,25 +161,8 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request %s: %w", path, err)
-	}
-	req.Header.Set("X-Developer-Key", c.key)
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", path, err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("get %s: status %d", path, resp.StatusCode)
-	}
-	return body, nil
+	body, _, err := c.fetch(ctx, path, u)
+	return body, err
 }
 
 func Probe(ctx context.Context, c *Client, path string, query url.Values) ([]byte, error) {
@@ -67,27 +176,13 @@ func (c *Client) getPaged(ctx context.Context, path string, query url.Values) ([
 		u += "?" + query.Encode()
 	}
 	for page := 0; page < 20; page++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		body, header, err := c.fetch(ctx, path, u)
 		if err != nil {
-			return nil, fmt.Errorf("build request %s: %w", path, err)
-		}
-		req.Header.Set("X-Developer-Key", c.key)
-		req.Header.Set("Accept", "application/json")
-		resp, err := c.hc.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("get %s: %w", path, err)
-		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		resp.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", path, err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("get %s: status %d", path, resp.StatusCode)
+			return nil, err
 		}
 		pages = append(pages, body)
 
-		next := nextLink(resp.Header.Get("Link"))
+		next := nextLink(header.Get("Link"))
 		if next == "" {
 			break
 		}
@@ -183,8 +278,15 @@ func (c *Client) BudgetSummary(ctx context.Context, userID int64, period string,
 	return &s, nil
 }
 
-func (c *Client) Transactions(ctx context.Context, accountID int64, start, end string) ([]Transaction, error) {
+// Transactions lists an account's transactions in [start, end]. When
+// updatedSince is non-empty (an ISO 8601 timestamp) the result is narrowed to
+// transactions changed since then, which is how an incremental sync picks up
+// backdated inserts and edits alike.
+func (c *Client) Transactions(ctx context.Context, accountID int64, start, end, updatedSince string) ([]Transaction, error) {
 	q := url.Values{"start_date": {start}, "end_date": {end}}
+	if updatedSince != "" {
+		q.Set("updated_since", updatedSince)
+	}
 	pages, err := c.getPaged(ctx, fmt.Sprintf("/accounts/%d/transactions", accountID), q)
 	if err != nil {
 		return nil, err

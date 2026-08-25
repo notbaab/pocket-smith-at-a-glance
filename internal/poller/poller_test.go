@@ -81,6 +81,7 @@ func newTestPoller(t *testing.T, base string, key string) (*Poller, *store.Store
 	}
 
 	client := pocketsmith.New(key, base)
+	client.SetRetryPolicy(3, time.Millisecond)
 	return New(cfg, client, st), st
 }
 

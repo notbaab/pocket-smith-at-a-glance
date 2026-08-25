@@ -46,9 +46,10 @@ type Category struct {
 }
 
 type Transaction struct {
-	ID     int64   `json:"id"`
-	Date   string  `json:"date"`
-	Amount float64 `json:"amount"`
+	ID        int64   `json:"id"`
+	Date      string  `json:"date"`
+	Amount    float64 `json:"amount"`
+	UpdatedAt string  `json:"updated_at"`
 }
 
 type BudgetSummary struct {

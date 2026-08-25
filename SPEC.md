@@ -52,7 +52,7 @@ OpenAPI: https://github.com/pocketsmith/api
 | `GET /users/{uid}/accounts` | Account list + balances | Every poll |
 | `GET /users/{uid}/budget?roll_up=1` | Per-category budget analysis | Every poll |
 | `GET /users/{uid}/budget_summary` | Overall income vs expense header | Every poll |
-| `GET /accounts/{aid}/transactions?start_date=&end_date=` | Month-to-date and year-to-date delta, per account | Every poll |
+| `GET /accounts/{aid}/transactions?start_date=&end_date=&updated_since=` | Month-to-date and year-to-date delta, per account. `updated_since` on a normal poll; the full window on the daily rebuild | Every poll, transaction-delta accounts only |
 | `GET /users/{uid}/trend_analysis` | Historical budget actuals vs forecast | Not in v1 — see Storage |
 
 There is no `/me/accounts` alias — every collection endpoint is path-scoped to a
@@ -204,6 +204,11 @@ The sample tables are not the same kind of thing and must not be treated alike:
   load never touches the network, not to be authoritative history. `trend_analysis` is
   the source of truth for budget history. Pruned at the retention window; losing a row
   costs nothing.
+- **`transactions` is a sync cache.** It mirrors upstream state so a poll fetches only
+  what changed. Not pruned at the retention window, but safe to lose: dropping it (or
+  `transaction_sync`) just makes the next poll rebuild the window from the API. Unlike
+  the other two it is written during the fetch phase, in its own transaction, so a poll
+  that fails later does not throw away the sync work it already did.
 
 When budget charts arrive, they call `trend_analysis` on a slow cycle and cache the
 result. They must not be built by stitching `budget_samples` together.
@@ -304,6 +309,26 @@ CREATE TABLE month_end_balances (
     recorded_at     TEXT NOT NULL,
     PRIMARY KEY (month, account_id)
 );
+
+-- SYNC CACHE. Mirrors upstream so a poll fetches only what changed.
+-- No FK to accounts(id): written during the fetch phase, before the cycle write
+-- upserts accounts.
+CREATE TABLE transactions (
+    id         INTEGER PRIMARY KEY,  -- PocketSmith transaction ID; upsert key
+    account_id INTEGER NOT NULL,
+    date       TEXT NOT NULL,        -- YYYY-MM-DD
+    amount     INTEGER NOT NULL,     -- minor units, account currency
+    updated_at TEXT NOT NULL         -- ISO 8601 from the API; source of the watermark
+);
+CREATE INDEX transactions_account_date ON transactions (account_id, date);
+
+CREATE TABLE transaction_sync (
+    account_id   INTEGER PRIMARY KEY,
+    window_start TEXT NOT NULL,  -- start_date of the cached window
+    window_end   TEXT NOT NULL,
+    watermark    TEXT NOT NULL,  -- max updated_at seen; sent as updated_since
+    full_sync_at TEXT NOT NULL   -- RFC3339; last full rebuild of the window
+);
 ```
 
 ### Reading the current state
@@ -380,17 +405,47 @@ down migrations. Roughly 40 lines of Go — do not add a migration library.
   account) **discards the entire cycle** — write a `polls` row with `ok = 0` and the
   error, and write nothing else. Readers keep seeing the last good poll. There is
   never a state where the total and the per-account rows disagree.
-- Per-request timeout 15s; whole-cycle timeout 60s, via `context`.
+- Per-attempt timeout 30s; whole-cycle timeout 5m, via `context`. Each request is
+  retried up to 3 times with exponential backoff (1s, 2s) on network errors,
+  per-attempt timeouts, `429`, and `5xx`; a `Retry-After` header of 30s or less is
+  honoured in place of the backoff. Other `4xx` responses fail immediately, and a
+  cancelled or expired cycle context stops the retries.
 - On failure: log, record the failed poll row, continue. Never exit.
 - Consecutive failure count is derived from the `polls` table, not held in memory.
 
 ### Month-to-date and year-to-date delta
 
-For every account, fetch transactions once from the first of the current year (in the
-configured timezone) through today — one call covers both windows, not two. Sum `amount`
-over the full result for `ytd_delta`; sum only the entries dated on/after the first of
-the current month for `mtd_delta`. This is correct from the first run, unlike diffing
-stored balances — and it stays correct if the service is down for a week.
+Transactions are cached locally in the `transactions` table and both deltas are summed
+from it in SQL: `ytd_delta` over the window from the first of the current year (in the
+configured timezone) through today, `mtd_delta` over the same window narrowed to the
+first of the current month. This is correct from the first run, unlike diffing stored
+balances — and it stays correct if the service is down for a week.
+
+**Syncing the cache.** Refetching the year on every poll is what made polls slow enough
+to time out, so a poll normally fetches only the delta:
+
+- The first sync for an account (and every rebuild) fetches the whole window and calls
+  `ReplaceTransactionWindow`, which deletes the cached rows in `[start, end]` and
+  reinserts what the API returned.
+- Later polls send `updated_since=<watermark>`, where the watermark is the highest
+  `updated_at` cached for that account. This is the only filter that catches *backdated*
+  transactions — a bank feed importing a transaction dated last week — because it keys
+  on when the record changed, not on the transaction date.
+- Returned rows are upserted **by transaction ID**. This is what makes an edit (a pending
+  transaction posting at a different amount) replace the old amount rather than add to
+  it. A cached running total could not do this, which is why the cache stores rows and
+  not a sum.
+- `updated_since` never reports deletions, so the window is rebuilt from scratch every
+  24 hours (`fullSyncInterval`). A year rollover — the window start moving — also forces
+  a rebuild, as does an account with no watermark yet.
+
+`transaction_sync` holds one row per account: the cached window, the watermark, and when
+the window was last rebuilt.
+
+Accounts whose `delta_source` is `'balances'` are skipped entirely — their transactions
+are never fetched, and their `mtd_delta`/`ytd_delta` stay NULL, because the dashboard
+shows the balance-diff columns for them. Switching an account back to `'transactions'`
+triggers a poll so the cache fills without waiting for the next tick.
 
 Accounts PocketSmith doesn't drive by transactions (a manually-valued investment or
 retirement account, for example) will legitimately show `0`/`NULL` here — there's
