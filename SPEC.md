@@ -736,6 +736,10 @@ Balance history graph, on each visible account card:
   It closes with its button, Escape, or a click outside. With reduced motion set, it
   opens and closes without the flip.
 
+Running version, in the lower right corner of every page: the short git hash Go stamps
+into the build, marked when the build had uncommitted changes. The page itself is served
+with `Cache-Control: no-cache`, so a reload always shows what is running.
+
 Formatting:
 - Currency shown with the account's own currency code, two decimals (or zero for
   zero-decimal currencies).

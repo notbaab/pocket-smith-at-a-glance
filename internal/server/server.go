@@ -19,12 +19,13 @@ import (
 )
 
 type Server struct {
-	cfg    *config.Config
-	store  *store.Store
-	poller *poller.Poller
-	assets *Assets
-	tmpl   *template.Template
-	dev    bool
+	cfg     *config.Config
+	store   *store.Store
+	poller  *poller.Poller
+	assets  *Assets
+	tmpl    *template.Template
+	dev     bool
+	version string
 }
 
 func New(cfg *config.Config, st *store.Store, p *poller.Poller, dev bool) (*Server, error) {
@@ -33,7 +34,7 @@ func New(cfg *config.Config, st *store.Store, p *poller.Poller, dev bool) (*Serv
 		return nil, err
 	}
 
-	s := &Server{cfg: cfg, store: st, poller: p, assets: assets, dev: dev}
+	s := &Server{cfg: cfg, store: st, poller: p, assets: assets, dev: dev, version: runningVersion()}
 
 	if !dev {
 		tmpl, err := s.parseTemplates()
@@ -81,6 +82,7 @@ func (s *Server) parseTemplates() (*template.Template, error) {
 type pageData struct {
 	Waiting bool
 	Page    view.Page
+	Version string
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -97,7 +99,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var data pageData
+	data := pageData{Version: s.version}
 	if !snap.HasData {
 		data.Waiting = true
 		if !h.LastOK {
@@ -123,6 +125,7 @@ func (s *Server) render(w http.ResponseWriter, name string, data any) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
 		slog.Error("render", "template", name, "err", err)
 	}

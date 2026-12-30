@@ -699,6 +699,14 @@ tr.coverage-missing td:nth-child(4) {
   margin-left: 0.25rem;
 }
 
+.version {
+  position: fixed;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 .waiting {
   max-width: 600px;
   margin: 4rem auto;
@@ -708,6 +716,11 @@ tr.coverage-missing td:nth-child(4) {
 @media (max-width: 800px) {
   body {
     padding: 1rem;
+  }
+
+  .version {
+    position: static;
+    text-align: right;
   }
 
   .savings-grid,
