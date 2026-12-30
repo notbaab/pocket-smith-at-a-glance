@@ -49,6 +49,24 @@ func transformAccounts(accts []pocketsmith.Account, base string, mtd, ytd map[in
 	return accountRows, balanceRows
 }
 
+func transformTransactionAccounts(accts []pocketsmith.Account) []store.TransactionAccountRow {
+	var rows []store.TransactionAccountRow
+	for _, a := range accts {
+		for _, ta := range a.TransactionAccounts {
+			rows = append(rows, store.TransactionAccountRow{
+				ID:          ta.ID,
+				AccountID:   a.ID,
+				Name:        ta.Name,
+				Type:        ta.Type,
+				Currency:    strings.ToUpper(ta.CurrencyCode),
+				Balance:     money.FromFloat(ta.CurrentBalance, ta.CurrencyCode).Minor,
+				BalanceDate: ta.CurrentBalanceDate,
+			})
+		}
+	}
+	return rows
+}
+
 func transformBudget(pkgs []pocketsmith.BudgetPackage, base string) ([]store.CategoryRow, []store.BudgetRow) {
 	var categories []store.CategoryRow
 	var budgets []store.BudgetRow
@@ -140,6 +158,10 @@ func transactionRows(txs []pocketsmith.Transaction, currency string) []store.Tra
 			Date:      t.Date,
 			Amount:    money.FromFloat(t.Amount, currency).Minor,
 			UpdatedAt: t.UpdatedAt,
+			TransactionAccountID: sql.NullInt64{
+				Int64: t.TransactionAccount.ID,
+				Valid: t.TransactionAccount.ID != 0,
+			},
 		})
 	}
 	return rows

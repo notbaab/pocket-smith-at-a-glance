@@ -172,6 +172,7 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 
 	result.Accounts = accountRows
 	result.Balances = balanceRows
+	result.TransactionAccounts = transformTransactionAccounts(accounts)
 
 	return result, nil
 }

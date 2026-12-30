@@ -19,7 +19,25 @@
     "current_balance_exchange_rate": null,
     "current_balance_date": "2026-08-17",
     "type": "credits",
-    "is_net_worth": false
+    "is_net_worth": false,
+    "transaction_accounts": [
+      {
+        "id": 2000001,
+        "name": "Card A",
+        "type": "credits",
+        "currency_code": "usd",
+        "current_balance": -3500.25,
+        "current_balance_date": "2026-08-17"
+      },
+      {
+        "id": 2000002,
+        "name": "Card B",
+        "type": "credits",
+        "currency_code": "usd",
+        "current_balance": -1499.75,
+        "current_balance_date": "2026-08-17"
+      }
+    ]
   },
   {
     "id": 1000003,

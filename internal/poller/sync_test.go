@@ -2,11 +2,13 @@ package poller
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -389,6 +391,76 @@ func TestHiddenBudgetIsNotFetched(t *testing.T) {
 	}
 	if len(snap.Budgets) == 0 || snap.Summary == nil {
 		t.Error("budget data missing after showing it again")
+	}
+}
+
+func TestPollStoresEachTransactionAccount(t *testing.T) {
+	server := newSyncServer(t)
+	p, st := newTestPoller(t, server.URL, "test-key")
+	ctx := context.Background()
+	p.pollOnce(ctx, "startup")
+	p.pollOnce(ctx, "ticker")
+
+	rows, err := st.DB().Query(`
+		SELECT ta.id, ta.account_id, ta.name, ta.type, ta.currency, b.balance, b.balance_date
+		FROM transaction_accounts ta
+		JOIN transaction_account_balances b ON b.transaction_account_id = ta.id
+		ORDER BY b.poll_id, ta.id
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []store.TransactionAccountRow
+	for rows.Next() {
+		var r store.TransactionAccountRow
+		if err := rows.Scan(&r.ID, &r.AccountID, &r.Name, &r.Type, &r.Currency, &r.Balance, &r.BalanceDate); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+
+	cardA := store.TransactionAccountRow{ID: 2000001, AccountID: 1000002, Name: "Card A", Type: "credits", Currency: "USD", Balance: -350025, BalanceDate: "2026-08-17"}
+	cardB := store.TransactionAccountRow{ID: 2000002, AccountID: 1000002, Name: "Card B", Type: "credits", Currency: "USD", Balance: -149975, BalanceDate: "2026-08-17"}
+	if want := []store.TransactionAccountRow{cardA, cardB, cardA, cardB}; !slices.Equal(got, want) {
+		t.Errorf("stored cards = %+v, want %+v", got, want)
+	}
+}
+
+func TestTransactionsAreTaggedWithTheirCard(t *testing.T) {
+	cardA := pocketsmith.TransactionAccount{ID: 2000001}
+	cardB := pocketsmith.TransactionAccount{ID: 2000002}
+	server := newSyncServer(t)
+	server.setTransactions(syncAccountID,
+		pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: -10, UpdatedAt: "2026-08-01T00:00:00Z", TransactionAccount: cardA},
+		pocketsmith.Transaction{ID: 2, Date: "2026-08-02", Amount: -20, UpdatedAt: "2026-08-02T00:00:00Z"},
+	)
+	p, st := newTestPoller(t, server.URL, "test-key")
+	ctx := context.Background()
+	cardOf := func(id int64) sql.NullInt64 {
+		t.Helper()
+		var v sql.NullInt64
+		if err := st.DB().QueryRow(`SELECT transaction_account_id FROM transactions WHERE id = ?`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+
+	p.pollOnce(ctx, "startup")
+	if got := cardOf(1); got.Int64 != cardA.ID {
+		t.Errorf("transaction 1 card = %v, want %d", got, cardA.ID)
+	}
+	if got := cardOf(2); got.Valid {
+		t.Errorf("transaction 2 card = %v, want NULL", got)
+	}
+
+	server.setTransactions(syncAccountID,
+		pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: -10, UpdatedAt: "2026-08-03T00:00:00Z", TransactionAccount: cardB},
+		pocketsmith.Transaction{ID: 2, Date: "2026-08-02", Amount: -20, UpdatedAt: "2026-08-02T00:00:00Z"},
+	)
+	p.pollOnce(ctx, "ticker")
+	if got := cardOf(1); got.Int64 != cardB.ID {
+		t.Errorf("moved transaction card = %v, want %d", got, cardB.ID)
 	}
 }
 

@@ -6,14 +6,24 @@ type User struct {
 }
 
 type Account struct {
-	ID                           int64    `json:"id"`
-	Title                        string   `json:"title"`
-	Type                         string   `json:"type"`
-	CurrencyCode                 string   `json:"currency_code"`
-	CurrentBalance               float64  `json:"current_balance"`
-	CurrentBalanceInBaseCurrency float64  `json:"current_balance_in_base_currency"`
-	CurrentBalanceExchangeRate   *float64 `json:"current_balance_exchange_rate"`
-	CurrentBalanceDate           string   `json:"current_balance_date"`
+	ID                           int64                `json:"id"`
+	Title                        string               `json:"title"`
+	Type                         string               `json:"type"`
+	CurrencyCode                 string               `json:"currency_code"`
+	CurrentBalance               float64              `json:"current_balance"`
+	CurrentBalanceInBaseCurrency float64              `json:"current_balance_in_base_currency"`
+	CurrentBalanceExchangeRate   *float64             `json:"current_balance_exchange_rate"`
+	CurrentBalanceDate           string               `json:"current_balance_date"`
+	TransactionAccounts          []TransactionAccount `json:"transaction_accounts"`
+}
+
+type TransactionAccount struct {
+	ID                 int64   `json:"id"`
+	Name               string  `json:"name"`
+	Type               string  `json:"type"`
+	CurrencyCode       string  `json:"currency_code"`
+	CurrentBalance     float64 `json:"current_balance"`
+	CurrentBalanceDate string  `json:"current_balance_date"`
 }
 
 type BudgetPeriod struct {
@@ -46,10 +56,11 @@ type Category struct {
 }
 
 type Transaction struct {
-	ID        int64   `json:"id"`
-	Date      string  `json:"date"`
-	Amount    float64 `json:"amount"`
-	UpdatedAt string  `json:"updated_at"`
+	ID                 int64              `json:"id"`
+	Date               string             `json:"date"`
+	Amount             float64            `json:"amount"`
+	UpdatedAt          string             `json:"updated_at"`
+	TransactionAccount TransactionAccount `json:"transaction_account"`
 }
 
 type BudgetSummary struct {

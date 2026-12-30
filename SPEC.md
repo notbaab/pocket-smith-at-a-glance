@@ -293,6 +293,27 @@ CREATE TABLE summary_samples (
     period_end       TEXT NOT NULL
 );
 
+-- PocketSmith groups several real accounts (each credit card, each checking account)
+-- under one account. These are the members.
+CREATE TABLE transaction_accounts (
+    id         INTEGER PRIMARY KEY,   -- PocketSmith transaction account ID
+    account_id INTEGER NOT NULL REFERENCES accounts(id),
+    name       TEXT NOT NULL,
+    type       TEXT,
+    currency   TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen  TEXT NOT NULL
+);
+
+-- ARCHIVE. Never pruned.
+CREATE TABLE transaction_account_balances (
+    poll_id                INTEGER NOT NULL REFERENCES polls(id),
+    transaction_account_id INTEGER NOT NULL REFERENCES transaction_accounts(id),
+    balance                INTEGER NOT NULL,  -- minor units, transaction account currency
+    balance_date           TEXT NOT NULL,     -- YYYY-MM-DD
+    PRIMARY KEY (poll_id, transaction_account_id)
+);
+
 -- UI state, not observed data. hidden/goal/sort_order are user intent set from the dashboard.
 CREATE TABLE account_prefs (
     account_id   INTEGER PRIMARY KEY REFERENCES accounts(id),
@@ -322,9 +343,11 @@ CREATE TABLE transactions (
     account_id INTEGER NOT NULL,
     date       TEXT NOT NULL,        -- YYYY-MM-DD
     amount     INTEGER NOT NULL,     -- minor units, account currency
-    updated_at TEXT NOT NULL         -- ISO 8601 from the API; source of the watermark
+    updated_at TEXT NOT NULL,        -- ISO 8601 from the API; source of the watermark
+    transaction_account_id INTEGER   -- the card or bank account within account_id
 );
 CREATE INDEX transactions_account_date ON transactions (account_id, date);
+CREATE INDEX transactions_transaction_account_date ON transactions (transaction_account_id, date);
 
 CREATE TABLE transaction_sync (
     account_id   INTEGER PRIMARY KEY,
@@ -381,7 +404,8 @@ Exempt from pruning, permanently:
   row per poll is ~17k rows a year, which is nothing. This is also why
   `balance_samples` does **not** declare `ON DELETE CASCADE` while the cache tables do:
   a cascade reaching the archive would be a silent data-loss bug.
-- `month_end_balances`, `accounts`, `categories`.
+- `month_end_balances`, `transaction_account_balances`, `accounts`,
+  `transaction_accounts`, `categories`.
 
 A `-prune` subcommand should exist for running this manually; do not add a background
 timer for it.
@@ -681,7 +705,8 @@ Structural constraints, not style preferences. A violation is a bug.
    `--allow-any-interface` is passed explicitly.
 8. **No external exposure.** No reverse proxy entry, no public DNS record. LAN-only is
    the accepted trust boundary.
-9. **Nothing deletes from `balance_samples`, `month_end_balances`, or `polls`.** They
+9. **Nothing deletes from `balance_samples`, `transaction_account_balances`,
+   `month_end_balances`, or `polls`.** They
    record what the API cannot return. Only the render-cache tables are prunable, and
    only they carry `ON DELETE CASCADE`.
 

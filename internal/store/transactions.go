@@ -8,10 +8,11 @@ import (
 
 // TransactionRow is one cached transaction, in minor units of the account currency.
 type TransactionRow struct {
-	ID        int64
-	Date      string
-	Amount    int64
-	UpdatedAt string
+	ID                   int64
+	Date                 string
+	Amount               int64
+	UpdatedAt            string
+	TransactionAccountID sql.NullInt64
 }
 
 // SyncState describes what the transaction cache holds for one account.
@@ -106,14 +107,15 @@ func insertTransactions(ctx context.Context, tx *sql.Tx, accountID int64, rows [
 	var watermark string
 	for _, r := range rows {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO transactions (id, account_id, date, amount, updated_at)
-			VALUES (?, ?, ?, ?, ?)
+			INSERT INTO transactions (id, account_id, transaction_account_id, date, amount, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET
 			  account_id = excluded.account_id,
+			  transaction_account_id = excluded.transaction_account_id,
 			  date       = excluded.date,
 			  amount     = excluded.amount,
 			  updated_at = excluded.updated_at
-		`, r.ID, accountID, r.Date, r.Amount, r.UpdatedAt); err != nil {
+		`, r.ID, accountID, r.TransactionAccountID, r.Date, r.Amount, r.UpdatedAt); err != nil {
 			return "", err
 		}
 		if r.UpdatedAt > watermark {

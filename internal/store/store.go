@@ -53,19 +53,20 @@ func (s *Store) DB() *sql.DB {
 }
 
 type PollResult struct {
-	StartedAt      time.Time
-	FinishedAt     time.Time
-	Trigger        string
-	Err            error
-	UserID         int64
-	BaseCurrency   string
-	PrevMonth      string
-	YearStartMonth string
-	Accounts       []AccountRow
-	Balances       []BalanceRow
-	Categories     []CategoryRow
-	Budgets        []BudgetRow
-	Summary        *SummaryRow
+	StartedAt           time.Time
+	FinishedAt          time.Time
+	Trigger             string
+	Err                 error
+	UserID              int64
+	BaseCurrency        string
+	PrevMonth           string
+	YearStartMonth      string
+	Accounts            []AccountRow
+	Balances            []BalanceRow
+	TransactionAccounts []TransactionAccountRow
+	Categories          []CategoryRow
+	Budgets             []BudgetRow
+	Summary             *SummaryRow
 }
 
 type AccountRow struct {
@@ -85,6 +86,16 @@ type BalanceRow struct {
 	YTDDelta        sql.NullInt64
 	MTDDeltaBalance sql.NullInt64
 	YTDDeltaBalance sql.NullInt64
+}
+
+type TransactionAccountRow struct {
+	ID          int64
+	AccountID   int64
+	Name        string
+	Type        string
+	Currency    string
+	Balance     int64
+	BalanceDate string
 }
 
 type CategoryRow struct {

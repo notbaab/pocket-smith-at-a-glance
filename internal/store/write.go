@@ -66,6 +66,27 @@ func (s *Store) RecordPoll(ctx context.Context, r PollResult) (int64, error) {
 		}
 	}
 
+	for _, ta := range r.TransactionAccounts {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO transaction_accounts (id, account_id, name, type, currency, first_seen, last_seen)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(id) DO UPDATE SET
+			  account_id = excluded.account_id,
+			  name = excluded.name,
+			  type = excluded.type,
+			  currency = excluded.currency,
+			  last_seen = excluded.last_seen
+		`, ta.ID, ta.AccountID, ta.Name, ta.Type, ta.Currency, now, now); err != nil {
+			return 0, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO transaction_account_balances (poll_id, transaction_account_id, balance, balance_date)
+			VALUES (?, ?, ?, ?)
+		`, pollID, ta.ID, ta.Balance, ta.BalanceDate); err != nil {
+			return 0, err
+		}
+	}
+
 	for _, c := range r.Categories {
 		isTransfer := 0
 		if c.IsTransfer {
