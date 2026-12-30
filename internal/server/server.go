@@ -51,6 +51,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("POST /refresh", s.handleRefresh)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /accounts/{id}/history", s.handleAccountHistory)
 	mux.HandleFunc("POST /accounts/{id}/hide", s.handleHideAccount)
 	mux.HandleFunc("POST /accounts/{id}/show", s.handleShowAccount)
 	mux.HandleFunc("POST /accounts/{id}/goal", s.handleSetGoal)
@@ -64,6 +65,7 @@ func (s *Server) Routes() http.Handler {
 func (s *Server) parseTemplates() (*template.Template, error) {
 	funcs := template.FuncMap{
 		"asset":     s.assets.Path,
+		"json":      toJSON,
 		"pct":       pct,
 		"shortDate": shortDate,
 		"coverageRow": func(row view.CoverageRow, currency string) map[string]any {
@@ -71,7 +73,7 @@ func (s *Server) parseTemplates() (*template.Template, error) {
 		},
 	}
 	if s.dev {
-		return template.New("index.html").Funcs(funcs).ParseFiles("internal/server/templates/index.html")
+		return template.New("index.html").Funcs(funcs).ParseGlob("internal/server/templates/*.html")
 	}
 	return template.New("index.html").Funcs(funcs).ParseFS(templateFS, "templates/*.html")
 }
@@ -104,20 +106,25 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data.Page = view.Build(snap, h, s.cfg)
 		data.Page.Coverage = s.buildCoverage(ctx)
+		s.addHistory(ctx, snap, data.Page.Savings)
 	}
 
+	s.render(w, "index.html", data)
+}
+
+func (s *Server) render(w http.ResponseWriter, name string, data any) {
 	tmpl := s.tmpl
 	if s.dev {
-		tmpl, err = s.parseTemplates()
-		if err != nil {
+		var err error
+		if tmpl, err = s.parseTemplates(); err != nil {
 			http.Error(w, "template error", http.StatusInternalServerError)
 			return
 		}
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := tmpl.ExecuteTemplate(w, "index.html", data); err != nil {
-		slog.Error("render index", "err", err)
+	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
+		slog.Error("render", "template", name, "err", err)
 	}
 }
 

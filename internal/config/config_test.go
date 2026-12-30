@@ -107,14 +107,14 @@ func TestLoadExpenses(t *testing.T) {
 		return Load(writeFiles(t, validBody+expenses, "secret-key"), false)
 	}
 
-	cfg, err := load("cards:\n  - {name: Apple, due_day: 31, manual: true, from_expenses: true}\nexpenses:\n  account: Expenses\n  bills:\n    - {name: Daycare, amount: 2274.30, day: 27}\n")
+	cfg, err := load("cards:\n  - {name: Card B, due_day: 31, manual: true, from_expenses: true}\nexpenses:\n  account: Expenses\n  bills:\n    - {name: Daycare, amount: 2000.50, day: 27}\n")
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 	if !cfg.Cards[0].Manual || !cfg.Cards[0].FromExpenses {
 		t.Errorf("Cards[0] = %+v, want manual and from expenses", cfg.Cards[0])
 	}
-	if want := (Bill{Name: "Daycare", Amount: 2274.30, Day: 27}); cfg.Expenses.Account != "Expenses" || cfg.Expenses.Bills[0] != want {
+	if want := (Bill{Name: "Daycare", Amount: 2000.50, Day: 27}); cfg.Expenses.Account != "Expenses" || cfg.Expenses.Bills[0] != want {
 		t.Errorf("Expenses = %+v, want account Expenses with %+v", cfg.Expenses, want)
 	}
 

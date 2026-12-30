@@ -18,7 +18,7 @@ func newCoverageServer(t *testing.T) (*Server, *store.Store) {
 	t.Helper()
 	srv, st := newTestServer(t)
 	srv.cfg.Expenses = config.Expenses{Account: "Expenses", Bills: []config.Bill{{Name: "Daycare", Amount: 2000, Day: 27}}}
-	srv.cfg.Cards = []config.Card{{Name: "Apple", DueDay: 15, Manual: true, FromExpenses: true}}
+	srv.cfg.Cards = []config.Card{{Name: "Card C", DueDay: 15, Manual: true, FromExpenses: true}}
 
 	ctx := context.Background()
 	now := time.Now().UTC()
@@ -69,7 +69,7 @@ func TestCoverageSectionAndEnteringAStatement(t *testing.T) {
 
 	_, after, _ := strings.Cut(body, `name="due_on" value="`)
 	dueOn, _, _ := strings.Cut(after, `"`)
-	if code := postStatement(srv, "Apple", dueOn, "$1,250.50"); code != http.StatusSeeOther {
+	if code := postStatement(srv, "Card C", dueOn, "$1,250.50"); code != http.StatusSeeOther {
 		t.Fatalf("save status = %d, want %d", code, http.StatusSeeOther)
 	}
 	body = getIndex(t, srv)
@@ -79,7 +79,7 @@ func TestCoverageSectionAndEnteringAStatement(t *testing.T) {
 		}
 	}
 
-	if code := postStatement(srv, "Apple", dueOn, ""); code != http.StatusSeeOther {
+	if code := postStatement(srv, "Card C", dueOn, ""); code != http.StatusSeeOther {
 		t.Fatalf("clear status = %d, want %d", code, http.StatusSeeOther)
 	}
 	if !strings.Contains(getIndex(t, srv), "Needs an amount") {
@@ -91,11 +91,11 @@ func TestStatementAmountValidation(t *testing.T) {
 	srv, _ := newCoverageServer(t)
 	tests := []struct{ name, card, dueOn, amount string }{
 		{"unknown card", "Nope", "2027-01-15", "10"},
-		{"bad date", "Apple", "soon", "10"},
-		{"not a number", "Apple", "2027-01-15", "lots"},
-		{"negative", "Apple", "2027-01-15", "-5"},
-		{"NaN", "Apple", "2027-01-15", "NaN"},
-		{"infinite", "Apple", "2027-01-15", "Inf"},
+		{"bad date", "Card C", "soon", "10"},
+		{"not a number", "Card C", "2027-01-15", "lots"},
+		{"negative", "Card C", "2027-01-15", "-5"},
+		{"NaN", "Card C", "2027-01-15", "NaN"},
+		{"infinite", "Card C", "2027-01-15", "Inf"},
 	}
 	for _, tt := range tests {
 		if code := postStatement(srv, tt.card, tt.dueOn, tt.amount); code != http.StatusBadRequest {

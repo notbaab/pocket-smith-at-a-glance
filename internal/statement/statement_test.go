@@ -84,10 +84,10 @@ func monthlyCharges(misses map[time.Month]int64) (txs []Transaction, balance int
 
 func TestSteadyMissIsCorrected(t *testing.T) {
 	txs, balance := monthlyCharges(nil)
-	got := Estimate(day("2026-12-10"), balance-24309, 3, 22, txs, day("2026-06-01"))
+	got := Estimate(day("2026-12-10"), balance-12345, 3, 22, txs, day("2026-06-01"))
 
-	if got.Correction != 24309 {
-		t.Fatalf("Correction = %d, want 24309", got.Correction)
+	if got.Correction != 12345 {
+		t.Fatalf("Correction = %d, want 12345", got.Correction)
 	}
 	if got.Current.Estimate != 100000 {
 		t.Errorf("Estimate = %d, want 100000", got.Current.Estimate)
@@ -115,10 +115,10 @@ func TestRepeatedMiss(t *testing.T) {
 		in   []Statement
 		want int64
 	}{
-		{"mostly exact", paid(0, 0, 0, 62, 106, 135), 0},
-		{"same miss most months", paid(243, 243, 353, 243, 243, 412), 243},
-		{"too few repeats", paid(243, 243, 1, 2, 3, 4), 0},
-		{"tied with exact matches", paid(243, 243, 243, 0, 0, 0), 0},
+		{"mostly exact", paid(0, 0, 0, 11, 12, 13), 0},
+		{"same miss most months", paid(50, 50, 60, 50, 50, 70), 50},
+		{"too few repeats", paid(50, 50, 1, 2, 3, 4), 0},
+		{"tied with exact matches", paid(50, 50, 50, 0, 0, 0), 0},
 		{"unpaid statements ignored", append(paid(5, 5), Statement{Estimate: 5}), 0},
 	}
 	for _, tt := range tests {

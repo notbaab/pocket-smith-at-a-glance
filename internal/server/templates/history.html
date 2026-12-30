@@ -1,0 +1,47 @@
+{{define "history-plot"}}
+<div class="history-plot" tabindex="0" role="img" aria-label="Balance history from {{shortDate .StartsOn}} to {{shortDate .EndsOn}}, low {{.Low.String}}, high {{.High.String}}. Use the arrow keys to read each day.">
+  <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <path class="history-gap" d="{{.GapLine}}"></path>
+    <path class="history-line" d="{{.Line}}"></path>
+  </svg>
+  <div class="history-cursor" hidden></div>
+  <div class="history-dot" style="left: {{.Last.X}}%; top: {{.Last.Y}}%"></div>
+</div>
+{{end}}
+
+{{define "history-readout"}}
+<div class="history-row history-readout" aria-live="polite"><span>{{shortDate .StartsOn}}</span><span>{{shortDate .EndsOn}}</span></div>
+{{end}}
+
+{{define "history-range"}}
+<figcaption>
+  <div class="history-row"><span>High</span><span>{{.High.String}}</span></div>
+  <div class="history-row"><span>Low</span><span>{{.Low.String}}</span></div>
+</figcaption>
+{{end}}
+
+{{define "expanded-card"}}
+<article class="expanded-card">
+  <div class="account-card-head">
+    <div class="account-label">{{.Label}}, whole history</div>
+    <button type="button" class="card-button collapse-button" aria-label="Close history for {{.Label}}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+  </div>
+  <div class="account-balance">{{.Balance.String}}</div>
+  {{with .History}}
+  <figure class="history" data-points="{{json .Points}}">
+    {{template "history-readout" .}}
+    <div class="history-axes">
+      {{range .BalanceTicks}}<div class="balance-tick" style="top: {{.Position}}%"><span>{{.Label}}</span></div>{{end}}
+      {{range .DateTicks}}<div class="date-tick" style="left: {{.Position}}%">{{.Label}}</div>{{end}}
+      {{template "history-plot" .}}
+    </div>
+    {{template "history-range" .}}
+  </figure>
+  {{end}}
+</article>
+{{end}}

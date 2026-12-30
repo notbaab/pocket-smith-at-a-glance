@@ -33,6 +33,9 @@ document.addEventListener("DOMContentLoaded", function () {
     setInterval(update, 30000);
   }
 
+  document.querySelectorAll(".history").forEach(setUpHistory);
+  setUpExpansion();
+
   var grid = document.getElementById("savings-grid");
   if (grid) {
     var dragging = null;
@@ -77,6 +80,197 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 });
+
+function setUpHistory(figure) {
+  var points = JSON.parse(figure.getAttribute("data-points"));
+  var plot = figure.querySelector(".history-plot");
+  var cursor = figure.querySelector(".history-cursor");
+  var dot = figure.querySelector(".history-dot");
+  var readout = figure.querySelector(".history-readout");
+  var summary = Array.from(readout.childNodes);
+  var last = points.length - 1;
+  var selected = last;
+
+  function moveDot(point) {
+    dot.style.left = point.x + "%";
+    dot.style.top = point.y + "%";
+  }
+
+  function select(index) {
+    selected = Math.max(0, Math.min(last, index));
+    var point = points[selected];
+    moveDot(point);
+    cursor.style.left = point.x + "%";
+    cursor.hidden = false;
+
+    var date = document.createElement("span");
+    date.textContent = point.date;
+    var balance = document.createElement("strong");
+    balance.textContent = point.balance;
+    readout.replaceChildren(date, balance);
+  }
+
+  function reset() {
+    selected = last;
+    moveDot(points[last]);
+    cursor.hidden = true;
+    readout.replaceChildren.apply(readout, summary);
+  }
+
+  function selectNearest(event) {
+    var box = plot.getBoundingClientRect();
+    var x = ((event.clientX - box.left) / box.width) * 100;
+    var nearest = 0;
+    for (var i = 1; i < points.length; i++) {
+      if (Math.abs(points[i].x - x) < Math.abs(points[nearest].x - x)) {
+        nearest = i;
+      }
+    }
+    select(nearest);
+  }
+
+  plot.addEventListener("pointermove", selectNearest);
+  plot.addEventListener("pointerdown", selectNearest);
+  plot.addEventListener("pointerleave", reset);
+  plot.addEventListener("focus", function () {
+    select(selected);
+  });
+  plot.addEventListener("blur", reset);
+  plot.addEventListener("keydown", function (event) {
+    var targets = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: last };
+    if (event.key in targets) {
+      event.preventDefault();
+      select(targets[event.key]);
+    }
+  });
+}
+
+function setUpExpansion() {
+  var dialog = document.getElementById("expansion");
+  if (!dialog) {
+    return;
+  }
+  var shade = dialog.querySelector(".expansion-shade");
+  var flipper = dialog.querySelector(".expansion-flipper");
+  var reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  var card = null;
+  var animations = [];
+  var closing = false;
+
+  function animate(direction) {
+    var small = card.getBoundingClientRect();
+    var large = flipper.getBoundingClientRect();
+    var scaleX = small.width / large.width;
+    var scaleY = small.height / large.height;
+    var moveX = small.left + small.width / 2 - (large.left + large.width / 2);
+    var moveY = small.top + small.height / 2 - (large.top + large.height / 2);
+
+    var front = flipper.querySelector(".account-card-front");
+    front.style.width = small.width + "px";
+    front.style.height = small.height + "px";
+    front.style.transform =
+      "translate(-50%, -50%) rotateY(180deg) scale(" + 1 / scaleX + ", " + 1 / scaleY + ")";
+
+    var timing = {
+      duration: reducedMotion.matches ? 0 : 700,
+      easing: "cubic-bezier(0.45, 0, 0.15, 1)",
+      direction: direction,
+      fill: "both",
+    };
+    animations = [
+      flipper.animate(
+        {
+          transform: [
+            "translate(" + moveX + "px, " + moveY + "px) scale3d(" + scaleX + ", " + scaleY + ", " + scaleX + ") rotateY(-180deg)",
+            "translate(0px, 0px) scale3d(1, 1, 1) rotateY(0deg)",
+          ],
+        },
+        timing
+      ),
+      shade.animate({ opacity: [0, 1] }, timing),
+    ];
+  }
+
+  function stopAnimations() {
+    animations.forEach(function (animation) {
+      animation.cancel();
+    });
+    animations = [];
+  }
+
+  function expand(from, html) {
+    card = from;
+    var front = card.querySelector(".account-card-front").cloneNode(true);
+    front.inert = true;
+    flipper.innerHTML = html;
+    flipper.prepend(front);
+    dialog.showModal();
+    setUpHistory(flipper.querySelector(".expanded-card .history"));
+    animate("normal");
+    card.classList.add("expanded");
+    animations[0].finished.then(function () {
+      if (!closing) {
+        stopAnimations();
+      }
+    }, function () {});
+  }
+
+  function collapse() {
+    if (!card || closing) {
+      return;
+    }
+    closing = true;
+    if (animations.length > 0) {
+      animations.forEach(function (animation) {
+        animation.reverse();
+      });
+    } else {
+      animate("reverse");
+    }
+    animations[0].finished.then(finish, function () {});
+  }
+
+  function finish() {
+    if (!card) {
+      return;
+    }
+    card.classList.remove("expanded");
+    card = null;
+    closing = false;
+    dialog.close();
+    stopAnimations();
+    flipper.replaceChildren();
+  }
+
+  document.querySelectorAll(".expand-button").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var from = button.closest(".account-card");
+      fetch("/accounts/" + from.getAttribute("data-account-id") + "/history")
+        .then(function (response) {
+          if (!response.ok) {
+            throw new Error("history request failed: " + response.status);
+          }
+          return response.text();
+        })
+        .then(function (html) {
+          if (!card) {
+            expand(from, html);
+          }
+        });
+    });
+  });
+
+  dialog.addEventListener("click", function (event) {
+    if (event.target.closest(".collapse-button") || !event.target.closest(".expanded-card")) {
+      collapse();
+    }
+  });
+  dialog.addEventListener("cancel", function (event) {
+    event.preventDefault();
+    collapse();
+  });
+  dialog.addEventListener("close", finish);
+}
 
 function closestCard(grid, dragging, x, y) {
   var cards = grid.querySelectorAll(".account-card:not(.dragging)");

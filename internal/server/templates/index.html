@@ -81,12 +81,21 @@
                   </span>
                   <div class="account-label">{{.Label}}</div>
                 </div>
-                <label for="flip-{{.ID}}" class="cog-button" aria-label="Open settings for {{.Label}}">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3"></circle>
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                  </svg>
-                </label>
+                <div class="card-buttons">
+                  {{if .History}}
+                  <button type="button" class="card-button expand-button" aria-label="Show whole history for {{.Label}}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M15 4h5v5M20 4l-6.5 6.5M9 20H4v-5M4 20l6.5-6.5"></path>
+                    </svg>
+                  </button>
+                  {{end}}
+                  <label for="flip-{{.ID}}" class="card-button cog-button" aria-label="Open settings for {{.Label}}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="3"></circle>
+                      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                  </label>
+                </div>
               </div>
               <div class="account-balance">{{.Balance.String}}</div>
               <div class="account-delta {{if not .HasMonthDelta}}unknown{{else if ge .MonthDelta.Minor 0}}positive{{else}}negative{{end}}">
@@ -101,11 +110,18 @@
               </div>
               <div class="goal-caption">{{pct .GoalPct}}% of {{.GoalTarget.String}} goal</div>
               {{end}}
+              {{with .History}}
+              <figure class="history" data-points="{{json .Points}}">
+                {{template "history-plot" .}}
+                {{template "history-readout" .}}
+                {{template "history-range" .}}
+              </figure>
+              {{end}}
             </div>
             <div class="account-card-face account-card-back">
               <div class="account-card-head">
                 <div class="account-label">{{.Label}} settings</div>
-                <label for="flip-{{.ID}}" class="cog-button" aria-label="Close settings for {{.Label}}">
+                <label for="flip-{{.ID}}" class="card-button cog-button" aria-label="Close settings for {{.Label}}">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <line x1="18" y1="6" x2="6" y2="18"></line>
                     <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -254,6 +270,10 @@
     </section>
     {{end}}
   </main>
+  <dialog class="expansion" id="expansion" aria-label="Whole balance history">
+    <div class="expansion-shade"></div>
+    <div class="expansion-flipper"></div>
+  </dialog>
 {{end}}
 <script src="{{asset "app.js"}}"></script>
 </body>

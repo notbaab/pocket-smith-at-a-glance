@@ -28,7 +28,7 @@ func entered(card, dueOn string, amount int64) func(string, time.Time) (int64, b
 }
 
 func trackedCard(current statement.Statement, past ...statement.Statement) Card {
-	return Card{Name: "Reserve", DueDay: 1, FromExpenses: true,
+	return Card{Name: "Card A", DueDay: 1, FromExpenses: true,
 		Statement: statement.Result{Current: current, Past: past, Accruing: 700}}
 }
 
@@ -46,29 +46,29 @@ func find(t *testing.T, items []Item, name string) Item {
 func TestCalculateAddsUpEverythingFromExpenses(t *testing.T) {
 	c := Calculate(Input{
 		Today:   day("2026-12-30"),
-		Balance: 1337648,
+		Balance: 1000000,
 		Transactions: []statement.Transaction{
-			debit("2026-12-28", 227430),
+			debit("2026-12-28", 200000),
 		},
 		Cards: []Card{
-			trackedCard(statement.Statement{DueOn: day("2027-01-01"), Estimate: 239044}),
-			{Name: "Costco", DueDay: 22, Statement: statement.Result{Current: statement.Statement{DueOn: day("2027-01-22"), Estimate: 50000}}},
+			trackedCard(statement.Statement{DueOn: day("2027-01-01"), Estimate: 250000}),
+			{Name: "Card B", DueDay: 22, Statement: statement.Result{Current: statement.Statement{DueOn: day("2027-01-22"), Estimate: 50000}}},
 		},
-		Bills:   []Bill{{Name: "Daycare", Amount: 227430, Day: 27}},
+		Bills:   []Bill{{Name: "Daycare", Amount: 200000, Day: 27}},
 		Entered: nothingEntered,
 	})
 
-	if want := int64(239044 + 227430); c.Needed != want {
+	if want := int64(250000 + 200000); c.Needed != want {
 		t.Errorf("Needed = %d, want %d", c.Needed, want)
 	}
-	if want := int64(1337648 - 239044 - 227430); c.Left != want {
+	if want := int64(1000000 - 250000 - 200000); c.Left != want {
 		t.Errorf("Left = %d, want %d", c.Left, want)
 	}
 	if got := find(t, c.Expenses, "Daycare").DueOn; !got.Equal(day("2027-01-27")) {
 		t.Errorf("daycare due %v, want 2027-01-27 because December is already paid", got)
 	}
-	if len(c.Elsewhere) != 1 || c.Elsewhere[0].Name != "Costco" {
-		t.Errorf("Elsewhere = %+v, want only Costco", c.Elsewhere)
+	if len(c.Elsewhere) != 1 || c.Elsewhere[0].Name != "Card B" {
+		t.Errorf("Elsewhere = %+v, want only Card B", c.Elsewhere)
 	}
 	if c.Incomplete {
 		t.Error("Incomplete = true, want false")
@@ -77,8 +77,8 @@ func TestCalculateAddsUpEverythingFromExpenses(t *testing.T) {
 
 func TestTrackedCardStatus(t *testing.T) {
 	due := day("2027-01-01")
-	unpaid := statement.Statement{DueOn: due, Estimate: 239044}
-	paid := statement.Statement{DueOn: due, Estimate: 239044, Paid: 230000}
+	unpaid := statement.Statement{DueOn: due, Estimate: 250000}
+	paid := statement.Statement{DueOn: due, Estimate: 250000, Paid: 230000}
 
 	tests := []struct {
 		name    string
@@ -90,18 +90,18 @@ func TestTrackedCardStatus(t *testing.T) {
 		amount  int64
 		owed    int64
 	}{
-		{"estimate", "2026-12-30", unpaid, nil, nothingEntered, StatusEstimate, 239044, 239044},
-		{"entered", "2026-12-30", unpaid, nil, entered("Reserve", "2027-01-01", 230000), StatusEntered, 230000, 230000},
-		{"entered for another month", "2026-12-30", unpaid, nil, entered("Reserve", "2026-12-01", 1), StatusEstimate, 239044, 239044},
+		{"estimate", "2026-12-30", unpaid, nil, nothingEntered, StatusEstimate, 250000, 250000},
+		{"entered", "2026-12-30", unpaid, nil, entered("Card A", "2027-01-01", 230000), StatusEntered, 230000, 230000},
+		{"entered for another month", "2026-12-30", unpaid, nil, entered("Card A", "2026-12-01", 1), StatusEstimate, 250000, 250000},
 		{"card paid but not withdrawn", "2027-01-02", paid, nil, nothingEntered, StatusClearing, 230000, 230000},
 		{"card paid and withdrawn", "2027-01-04", paid, []statement.Transaction{debit("2027-01-03", 230000)}, nothingEntered, StatusPaid, 230000, 0},
 		{"withdrawal never found", "2027-01-20", paid, nil, nothingEntered, StatusPaid, 230000, 0},
-		{"withdrawn before the card shows it", "2027-01-02", unpaid, []statement.Transaction{debit("2027-01-02", 239044)}, nothingEntered, StatusPaid, 239044, 0},
+		{"withdrawn before the card shows it", "2027-01-02", unpaid, []statement.Transaction{debit("2027-01-02", 250000)}, nothingEntered, StatusPaid, 250000, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := Calculate(Input{Today: day(tt.today), Transactions: tt.debits, Cards: []Card{trackedCard(tt.current)}, Entered: tt.entered})
-			got := find(t, c.Expenses, "Reserve")
+			got := find(t, c.Expenses, "Card A")
 			if got.Status != tt.status || got.Amount != tt.amount || got.Owed != tt.owed {
 				t.Errorf("got %s amount %d owed %d, want %s amount %d owed %d", got.Status, got.Amount, got.Owed, tt.status, tt.amount, tt.owed)
 			}
@@ -126,17 +126,17 @@ func TestPreviousPaymentStillClearsAfterTheNextClosing(t *testing.T) {
 }
 
 func TestManualCard(t *testing.T) {
-	card := Card{Name: "Apple", DueDay: 31, Manual: true, FromExpenses: true}
+	card := Card{Name: "Card C", DueDay: 31, Manual: true, FromExpenses: true}
 	calculate := func(today string, in func(string, time.Time) (int64, bool)) Coverage {
 		return Calculate(Input{Today: day(today), Cards: []Card{card}, Entered: in})
 	}
 
 	missing := calculate("2026-12-30", nothingEntered)
-	if got := find(t, missing.Expenses, "Apple"); got.Status != StatusMissing || !missing.Incomplete {
+	if got := find(t, missing.Expenses, "Card C"); got.Status != StatusMissing || !missing.Incomplete {
 		t.Errorf("status %s incomplete %v, want missing and incomplete", got.Status, missing.Incomplete)
 	}
 
-	amount := entered("Apple", "2026-12-31", 15400)
+	amount := entered("Card C", "2026-12-31", 15400)
 	if c := calculate("2026-12-30", amount); c.Needed != 15400 || c.Incomplete {
 		t.Errorf("Needed = %d incomplete %v, want 15400 and complete", c.Needed, c.Incomplete)
 	}
@@ -149,7 +149,7 @@ func TestManualCard(t *testing.T) {
 }
 
 func TestBillDueDate(t *testing.T) {
-	bill := Bill{Name: "Daycare", Amount: 227430, Day: 27}
+	bill := Bill{Name: "Daycare", Amount: 200000, Day: 27}
 	tests := []struct {
 		name   string
 		today  string
@@ -158,8 +158,8 @@ func TestBillDueDate(t *testing.T) {
 	}{
 		{"upcoming", "2026-12-20", nil, "2026-12-27"},
 		{"late but not withdrawn", "2026-12-29", nil, "2026-12-27"},
-		{"withdrawn", "2026-12-29", []statement.Transaction{debit("2026-12-28", 227430)}, "2027-01-27"},
-		{"withdrawn at a slightly different amount", "2026-12-29", []statement.Transaction{debit("2026-12-28", 237430)}, "2027-01-27"},
+		{"withdrawn", "2026-12-29", []statement.Transaction{debit("2026-12-28", 200000)}, "2027-01-27"},
+		{"withdrawn at a slightly different amount", "2026-12-29", []statement.Transaction{debit("2026-12-28", 210000)}, "2027-01-27"},
 		{"unrelated withdrawal", "2026-12-29", []statement.Transaction{debit("2026-12-28", 10000)}, "2026-12-27"},
 		{"never found", "2027-01-10", nil, "2027-01-27"},
 	}

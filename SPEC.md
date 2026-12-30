@@ -540,6 +540,7 @@ fallback used only when transactions are empty.
 | `POST /refresh` | Triggers a poll cycle; throttled to once per 60s; 303 back to `/` |
 | `GET /healthz` | JSON: last poll time, age in seconds, ok/failed, consecutive failures, last error |
 | `GET /assets/*` | Embedded CSS and JS |
+| `GET /accounts/{id}/history` | HTML fragment: the full-size card with the account's whole balance history; 404 if there is no graph |
 | `POST /accounts/{id}/hide` | Marks an account hidden; 303 back to `/` |
 | `POST /accounts/{id}/show` | Restores a hidden account; 303 back to `/` |
 | `POST /accounts/{id}/goal` | Sets (or clears, if `goal` is blank) an account's savings goal; 303 back to `/` |
@@ -709,7 +710,8 @@ Page order:
    with direction, "as of {time}", refresh button, stale banner when applicable.
 2. **Savings accounts** — one row per visible account: label, balance, MTD and YTD
    delta, a "hide" action, and an editable goal. If a goal is set, a progress bar with
-   `balance / goal` and the remaining amount. Hidden accounts collapse into a "show
+   `balance / goal` and the remaining amount. Then a balance history graph (below).
+   Hidden accounts collapse into a "show
    hidden" disclosure with a "restore" action per account.
 3. **Expenses coverage** — balance, needed, and left over, then each bill with its due
    date, amount, status, and a form to type the real statement. Hidden without an
@@ -719,6 +721,20 @@ Page order:
 5. **Budget categories** — name, spent vs budgeted, progress bar, period dates. Colour
    by status: normal under 80%, warning 80–100%, over above 100%. Never rely on colour
    alone — over-budget rows carry a text marker too.
+
+Balance history graph, on each visible account card:
+- Plots the last `balance_samples` row of each local day. The card shows at most the past
+  year; its expand button flips it into a full-size card with the whole history. It
+  is not rebuilt from transactions: market gains and losses never appear as transactions,
+  so that would be wrong for investment accounts.
+- Needs two days of balances; until then the card has no graph.
+- Days more than 14 apart are joined by a dashed line, because nothing was recorded in
+  between.
+- The scale runs from the lowest to the highest balance shown, not from zero. Both are
+  printed under the graph. Hovering, or the arrow keys, reads out a single day.
+- The full-size card is fetched when opened, so the page does not grow with the archive.
+  It closes with its button, Escape, or a click outside. With reduced motion set, it
+  opens and closes without the flip.
 
 Formatting:
 - Currency shown with the account's own currency code, two decimals (or zero for
@@ -790,10 +806,8 @@ These are deferred, not forbidden — the schema is shaped to allow them.
 - Authentication.
 - Transaction browsing, editing, categorising, or search.
 - Multi-user support — this is one shared account.
-- Charts. Savings/balance charts come from `balance_samples` and
-  `month_end_balances` — a query and a template, not a migration. Budget charts come
-  from `trend_analysis`, cached on a slow cycle; do not build them from
-  `budget_samples`.
+- Budget charts. They come from `trend_analysis`, cached on a slow cycle; do not build
+  them from `budget_samples`.
 - HTTPS. Plain HTTP on the LAN is fine here.
 - A JSON API. When one arrives it goes under `/api/v1/` and reads from the same store
   functions the templates use.

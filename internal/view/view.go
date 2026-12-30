@@ -40,6 +40,7 @@ type AccountRow struct {
 	GoalTarget    money.Money
 	GoalPct       float64
 	GoalBarPct    float64
+	History       *History
 }
 
 type SummaryRow struct {
