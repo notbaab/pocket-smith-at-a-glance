@@ -57,6 +57,25 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+func TestLoadBudgetsHide(t *testing.T) {
+	cfg, err := Load(writeFiles(t, validBody, "secret-key"), false)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Budgets.Hide {
+		t.Error("Budgets.Hide = true with the key omitted, want false")
+	}
+
+	body := strings.Replace(validBody, "budgets:\n", "budgets:\n  hide: true\n", 1)
+	cfg, err = Load(writeFiles(t, body, "secret-key"), false)
+	if err != nil {
+		t.Fatalf("Load() with budgets.hide error = %v", err)
+	}
+	if !cfg.Budgets.Hide {
+		t.Error("Budgets.Hide = false, want true")
+	}
+}
+
 func TestLoadListenAllInterfaces(t *testing.T) {
 	body := strings.Replace(validBody, `listen: "127.0.0.1:8080"`, `listen: "0.0.0.0:8080"`, 1)
 	path := writeFiles(t, body, "secret-key")

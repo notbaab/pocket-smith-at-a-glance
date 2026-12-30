@@ -137,6 +137,7 @@
       {{end}}
     </section>
 
+    {{if .Page.ShowBudgets}}
     <section class="summary">
       <h2>Budget summary</h2>
       <div class="summary-grid">
@@ -183,6 +184,7 @@
         </tbody>
       </table>
     </section>
+    {{end}}
   </main>
 {{end}}
 <script src="{{asset "app.js"}}"></script>

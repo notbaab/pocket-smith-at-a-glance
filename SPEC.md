@@ -138,6 +138,7 @@ refresh: "30m"
 timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 
 budgets:
+  hide: false                      # true omits the budget sections; still fetched each poll
   hide_categories: []              # optional category IDs to omit from display
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true
@@ -533,6 +534,7 @@ type Page struct {
     Savings          []AccountRow    // visible accounts
     Hidden           []AccountRow    // hidden accounts, for the "show hidden" disclosure
     Summary          SummaryRow
+    ShowBudgets      bool            // false when budgets.hide is set
     Budgets          []BudgetRow
     LastError        string          // empty unless the most recent poll failed
 }

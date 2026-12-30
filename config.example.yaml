@@ -8,6 +8,7 @@ timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 # goals for individual accounts from the dashboard UI; nothing to configure here.
 
 budgets:
+  hide: false                      # true omits the budget sections; still fetched each poll
   hide_categories: []              # optional category IDs to omit from display
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true

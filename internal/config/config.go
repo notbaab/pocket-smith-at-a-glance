@@ -13,6 +13,7 @@ import (
 )
 
 type Budgets struct {
+	Hide             bool    `yaml:"hide"`
 	HideCategories   []int64 `yaml:"hide_categories"`
 	HideZeroForecast bool    `yaml:"hide_zero_forecast"`
 	HideTransfers    bool    `yaml:"hide_transfers"`

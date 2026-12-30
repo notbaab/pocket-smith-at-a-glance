@@ -21,6 +21,7 @@ type Page struct {
 	Savings          []AccountRow
 	Hidden           []AccountRow
 	Summary          SummaryRow
+	ShowBudgets      bool
 	Budgets          []BudgetRow
 	LastError        string
 }
@@ -68,6 +69,7 @@ func Build(snap *store.Snapshot, h store.Health, cfg *config.Config) Page {
 		FetchedAt:    snap.FetchedAt.In(cfg.Location),
 		Stale:        time.Since(snap.FetchedAt) > 2*cfg.RefreshInterval,
 		BaseCurrency: snap.BaseCurrency,
+		ShowBudgets:  !cfg.Budgets.Hide,
 	}
 	if !h.LastOK {
 		page.LastError = h.LastError

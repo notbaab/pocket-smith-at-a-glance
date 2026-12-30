@@ -113,6 +113,28 @@ func TestHandleIndexRendersDashboard(t *testing.T) {
 	}
 }
 
+func TestHandleIndexBudgetsHide(t *testing.T) {
+	srv, st := newTestServer(t)
+	recordSamplePoll(t, st)
+	mux := srv.Routes()
+
+	for _, hide := range []bool{false, true} {
+		srv.cfg.Budgets.Hide = hide
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		body := rec.Body.String()
+
+		for _, s := range []string{"Budget summary", "Budget categories", "Groceries"} {
+			if got := strings.Contains(body, s); got == hide {
+				t.Errorf("hide=%v: body contains %q = %v, want %v", hide, s, got, !hide)
+			}
+		}
+		if !strings.Contains(body, "Emergency Fund") || !strings.Contains(body, "</html>") {
+			t.Errorf("hide=%v: rest of the page did not render: %s", hide, body)
+		}
+	}
+}
+
 func TestHandleHideAndShowAccount(t *testing.T) {
 	srv, st := newTestServer(t)
 	recordSamplePoll(t, st)
