@@ -151,6 +151,54 @@ func TestPollOnceSuccessWritesEverything(t *testing.T) {
 	}
 }
 
+func pollsAfterRunning(t *testing.T, accountsStatus int) int {
+	t.Helper()
+	server := newFixtureServer(t, accountsStatus)
+	defer server.Close()
+
+	p, st := newTestPoller(t, server.URL, "test-key")
+	p.cfg.RefreshInterval = time.Hour
+	p.retryInterval = 10 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		p.Run(ctx)
+		close(done)
+	}()
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	<-done
+	return countRows(t, st, "polls")
+}
+
+func TestRunRetriesFailedPollsEarly(t *testing.T) {
+	if n := pollsAfterRunning(t, http.StatusInternalServerError); n < 2 {
+		t.Errorf("polls after a failure = %d, want at least 2", n)
+	}
+	if n := pollsAfterRunning(t, http.StatusOK); n != 1 {
+		t.Errorf("polls after a success = %d, want 1 until the refresh interval", n)
+	}
+}
+
+func TestNextPollDelay(t *testing.T) {
+	tests := []struct {
+		refresh time.Duration
+		ok      bool
+		want    time.Duration
+	}{
+		{12 * time.Hour, true, 12 * time.Hour},
+		{12 * time.Hour, false, time.Hour},
+		{30 * time.Minute, false, 30 * time.Minute},
+	}
+	for _, tt := range tests {
+		p := New(&config.Config{RefreshInterval: tt.refresh}, nil, nil)
+		if got := p.nextPollDelay(tt.ok); got != tt.want {
+			t.Errorf("nextPollDelay(%v) with refresh %v = %v, want %v", tt.ok, tt.refresh, got, tt.want)
+		}
+	}
+}
+
 func countJSONArrayElements(t *testing.T, data []byte) int {
 	t.Helper()
 	var raw []struct{}

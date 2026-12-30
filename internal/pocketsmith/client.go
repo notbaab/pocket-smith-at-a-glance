@@ -21,8 +21,9 @@ const (
 	// maxRetryAfter caps how long a Retry-After header can park us.
 	maxRetryAfter = 30 * time.Second
 	// maxBodyBytes bounds a single response body.
-	maxBodyBytes = 8 << 20
+	maxBodyBytes        = 8 << 20
 	transactionsPerPage = 1000
+	minPerPage          = 10
 	// If you hit 20,000 transactions you ahve a shopping problem
 	maxPages = 20
 )
@@ -307,4 +308,22 @@ func (c *Client) Transactions(ctx context.Context, accountID int64, start, end, 
 		txs = append(txs, pageTxs...)
 	}
 	return txs, nil
+}
+
+func (c *Client) TransactionCount(ctx context.Context, accountID int64, start, end string) (int, error) {
+	path := fmt.Sprintf("/accounts/%d/transactions", accountID)
+	q := url.Values{
+		"start_date": {start},
+		"end_date":   {end},
+		"per_page":   {strconv.Itoa(minPerPage)},
+	}
+	_, header, err := c.fetch(ctx, path, c.base+path+"?"+q.Encode())
+	if err != nil {
+		return 0, err
+	}
+	total, err := strconv.Atoi(header.Get("Total"))
+	if err != nil {
+		return 0, fmt.Errorf("get %s: invalid Total header %q", path, header.Get("Total"))
+	}
+	return total, nil
 }

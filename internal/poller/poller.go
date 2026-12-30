@@ -16,11 +16,8 @@ const (
 	// pollTimeout bounds a whole poll. A healthy poll takes 20-25s, and the
 	// client retries slow requests, so this leaves room for a few of those
 	// without letting a wedged poll run into the next tick.
-	pollTimeout = 5 * time.Minute
-	// fullSyncInterval is how often an account's transaction window is rebuilt
-	// from scratch. An updated_since sync never reports deletions, so only the
-	// rebuild drops transactions removed upstream.
-	fullSyncInterval = 24 * time.Hour
+	pollTimeout             = 5 * time.Minute
+	failedPollRetryInterval = time.Hour
 	// deltaSourceBalances marks accounts whose MTD/YTD deltas are derived from
 	// month-end balance samples, so their transactions are never fetched.
 	deltaSourceBalances       = "balances"
@@ -28,39 +25,46 @@ const (
 )
 
 type Poller struct {
-	cfg        *config.Config
-	client     *pocketsmith.Client
-	store      *store.Store
-	trigger    chan string
-	mu         sync.Mutex
-	lastManual time.Time
-	now        func() time.Time
+	cfg           *config.Config
+	client        *pocketsmith.Client
+	store         *store.Store
+	trigger       chan string
+	mu            sync.Mutex
+	lastManual    time.Time
+	retryInterval time.Duration
+	now           func() time.Time
 }
 
 func New(cfg *config.Config, c *pocketsmith.Client, s *store.Store) *Poller {
 	return &Poller{
-		cfg:     cfg,
-		client:  c,
-		store:   s,
-		trigger: make(chan string, 1),
-		now:     time.Now,
+		cfg:           cfg,
+		client:        c,
+		store:         s,
+		trigger:       make(chan string, 1),
+		retryInterval: failedPollRetryInterval,
+		now:           time.Now,
 	}
 }
 
 func (p *Poller) Run(ctx context.Context) {
-	p.pollOnce(ctx, "startup")
-	t := time.NewTicker(p.cfg.RefreshInterval)
-	defer t.Stop()
+	ok := p.pollOnce(ctx, "startup")
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			p.pollOnce(ctx, "ticker")
+		case <-time.After(p.nextPollDelay(ok)):
+			ok = p.pollOnce(ctx, "ticker")
 		case reason := <-p.trigger:
-			p.pollOnce(ctx, reason)
+			ok = p.pollOnce(ctx, reason)
 		}
 	}
+}
+
+func (p *Poller) nextPollDelay(lastPollOK bool) time.Duration {
+	if lastPollOK {
+		return p.cfg.RefreshInterval
+	}
+	return min(p.retryInterval, p.cfg.RefreshInterval)
 }
 
 func (p *Poller) Trigger() bool {
@@ -77,7 +81,7 @@ func (p *Poller) Trigger() bool {
 	return true
 }
 
-func (p *Poller) pollOnce(ctx context.Context, reason string) {
+func (p *Poller) pollOnce(ctx context.Context, reason string) bool {
 	started := time.Now()
 	slog.Info("poll started", "trigger", reason)
 	cctx, cancel := context.WithTimeout(ctx, pollTimeout)
@@ -91,11 +95,11 @@ func (p *Poller) pollOnce(ctx context.Context, reason string) {
 
 	if _, werr := p.store.RecordPoll(ctx, result); werr != nil {
 		slog.Error("record poll", "err", werr)
-		return
+		return false
 	}
 	if err != nil {
-		slog.Warn("poll failed", "trigger", reason, "err", err)
-		return
+		slog.Warn("poll failed", "trigger", reason, "retry_in", p.nextPollDelay(false), "err", err)
+		return false
 	}
 	slog.Info("poll ok", "trigger", reason, "accounts", len(result.Balances), "dur", time.Since(started))
 	if p.cfg.Retention.BudgetCacheDays > 0 {
@@ -106,6 +110,7 @@ func (p *Poller) pollOnce(ctx context.Context, reason string) {
 	if err := p.maybeRecordMonthEnd(ctx); err != nil {
 		slog.Error("month end", "err", err)
 	}
+	return true
 }
 
 func (p *Poller) maybeRecordMonthEnd(ctx context.Context) error {
@@ -219,29 +224,48 @@ func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account,
 	return mtd, ytd, nil
 }
 
-// syncAccount refreshes one account's cached transactions, rebuilding the whole
-// window when it is due and otherwise fetching only what changed.
 func (p *Poller) syncAccount(ctx context.Context, a pocketsmith.Account, windowStart, end string) error {
 	state, err := p.store.TransactionSyncState(ctx, a.ID)
 	if err != nil {
 		return err
 	}
-
-	now := p.now()
-	if state.NeedsFullSync(windowStart, fullSyncInterval, now) {
-		txs, err := p.client.Transactions(ctx, a.ID, windowStart, end, "")
-		if err != nil {
-			return err
-		}
-		slog.Info("transaction full sync", "account", a.ID, "transactions", len(txs))
-		return p.store.ReplaceTransactionWindow(ctx, a.ID, windowStart, end, transactionRows(txs, a.CurrencyCode), now)
+	if state.NeedsFullSync(windowStart) {
+		return p.fullSyncAccount(ctx, a, windowStart, end)
 	}
 
 	txs, err := p.client.Transactions(ctx, a.ID, windowStart, end, state.Watermark)
 	if err != nil {
 		return err
 	}
-	return p.store.ApplyTransactionUpdates(ctx, a.ID, end, transactionRows(txs, a.CurrencyCode))
+	if err := p.store.ApplyTransactionUpdates(ctx, a.ID, end, transactionRows(txs, a.CurrencyCode)); err != nil {
+		return err
+	}
+
+	upstream, err := p.client.TransactionCount(ctx, a.ID, windowStart, end)
+	if err != nil {
+		slog.Warn("transaction count check skipped", "account", a.ID, "err", err)
+		return nil
+	}
+	cached, err := p.store.CountTransactions(ctx, a.ID, windowStart, end)
+	if err != nil {
+		return err
+	}
+	if cached == upstream {
+		return nil
+	}
+	slog.Warn("transaction count mismatch, refetching", "account", a.ID, "cached", cached, "pocketsmith", upstream)
+	return p.fullSyncAccount(ctx, a, windowStart, end)
+}
+
+func (p *Poller) fullSyncAccount(ctx context.Context, a pocketsmith.Account, windowStart, end string) error {
+	txs, err := p.client.Transactions(ctx, a.ID, windowStart, end, "")
+	if err != nil {
+		return err
+	}
+	if len(txs) > 0 {
+		slog.Info("transaction full sync", "account", a.ID, "transactions", len(txs))
+	}
+	return p.store.ReplaceTransactionWindow(ctx, a.ID, windowStart, end, transactionRows(txs, a.CurrencyCode), p.now())
 }
 
 func (p *Poller) resolveUser(ctx context.Context) (int64, string, error) {

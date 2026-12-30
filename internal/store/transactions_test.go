@@ -188,19 +188,15 @@ func TestTransactionSyncStateMissing(t *testing.T) {
 	if state.Exists {
 		t.Error("Exists = true for an unsynced account, want false")
 	}
-	if !state.NeedsFullSync("2026-01-01", 24*time.Hour, time.Now()) {
+	if !state.NeedsFullSync("2026-01-01") {
 		t.Error("NeedsFullSync() = false for an unsynced account, want true")
 	}
 }
 
 func TestNeedsFullSync(t *testing.T) {
-	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
-	synced := SyncState{
-		Exists:      true,
-		WindowStart: "2026-01-01",
-		Watermark:   "2026-08-18T00:00:00Z",
-		FullSyncAt:  now.Add(-time.Hour),
-	}
+	synced := SyncState{Exists: true, WindowStart: "2026-07-01", Watermark: "2026-08-18T00:00:00Z"}
+	noWatermark := synced
+	noWatermark.Watermark = ""
 
 	tests := []struct {
 		name        string
@@ -208,23 +204,15 @@ func TestNeedsFullSync(t *testing.T) {
 		windowStart string
 		want        bool
 	}{
-		{"fresh full sync", synced, "2026-01-01", false},
-		{"stale full sync", func() SyncState {
-			s := synced
-			s.FullSyncAt = now.Add(-25 * time.Hour)
-			return s
-		}(), "2026-01-01", true},
-		{"window start moved", synced, "2027-01-01", true},
-		{"no watermark", func() SyncState {
-			s := synced
-			s.Watermark = ""
-			return s
-		}(), "2026-01-01", true},
-		{"never synced", SyncState{}, "2026-01-01", true},
+		{"same window", synced, "2026-07-01", false},
+		{"window moved later", synced, "2027-01-01", false},
+		{"window moved earlier", synced, "2026-06-01", true},
+		{"no watermark", noWatermark, "2026-07-01", true},
+		{"never synced", SyncState{}, "2026-07-01", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.state.NeedsFullSync(tt.windowStart, 24*time.Hour, now); got != tt.want {
+			if got := tt.state.NeedsFullSync(tt.windowStart); got != tt.want {
 				t.Errorf("NeedsFullSync() = %v, want %v", got, tt.want)
 			}
 		})

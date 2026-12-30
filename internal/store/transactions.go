@@ -20,32 +20,18 @@ type SyncState struct {
 	WindowStart string
 	WindowEnd   string
 	Watermark   string
-	FullSyncAt  time.Time
 }
 
-// NeedsFullSync reports whether the cached window can be extended incrementally
-// or has to be rebuilt. A rebuild is needed when nothing is cached, when the
-// requested window starts on a different date than the cached one, when we have no
-// watermark to sync from, or when the last full sync is older than maxAge
-// — the periodic rebuild is what removes transactions deleted upstream, which an
-// updated_since sync never reports.
-func (s SyncState) NeedsFullSync(windowStart string, maxAge time.Duration, now time.Time) bool {
-	if !s.Exists || s.Watermark == "" {
-		return true
-	}
-	if s.WindowStart != windowStart {
-		return true
-	}
-	return now.Sub(s.FullSyncAt) >= maxAge
+func (s SyncState) NeedsFullSync(windowStart string) bool {
+	return !s.Exists || s.Watermark == "" || windowStart < s.WindowStart
 }
 
 func (s *Store) TransactionSyncState(ctx context.Context, accountID int64) (SyncState, error) {
 	var st SyncState
-	var fullSyncAt string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT window_start, window_end, watermark, full_sync_at
+		SELECT window_start, window_end, watermark
 		FROM transaction_sync WHERE account_id = ?
-	`, accountID).Scan(&st.WindowStart, &st.WindowEnd, &st.Watermark, &fullSyncAt)
+	`, accountID).Scan(&st.WindowStart, &st.WindowEnd, &st.Watermark)
 	if err == sql.ErrNoRows {
 		return SyncState{}, nil
 	}
@@ -53,10 +39,6 @@ func (s *Store) TransactionSyncState(ctx context.Context, accountID int64) (Sync
 		return SyncState{}, err
 	}
 	st.Exists = true
-	// A malformed timestamp leaves FullSyncAt zero, which forces a full sync.
-	if t, perr := time.Parse(time.RFC3339, fullSyncAt); perr == nil {
-		st.FullSyncAt = t
-	}
 	return st, nil
 }
 
@@ -110,8 +92,6 @@ func (s *Store) ApplyTransactionUpdates(ctx context.Context, accountID int64, en
 	if err != nil {
 		return err
 	}
-	// Only ever move the watermark forward, and leave full_sync_at alone so the
-	// periodic rebuild still comes due.
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE transaction_sync
 		SET watermark = MAX(watermark, ?), window_end = MAX(window_end, ?)
@@ -152,6 +132,15 @@ func (s *Store) SumTransactions(ctx context.Context, accountID int64, start, end
 		WHERE account_id = ? AND date >= ? AND date <= ?
 	`, accountID, start, end).Scan(&total)
 	return total, err
+}
+
+func (s *Store) CountTransactions(ctx context.Context, accountID int64, start, end string) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM transactions
+		WHERE account_id = ? AND date >= ? AND date <= ?
+	`, accountID, start, end).Scan(&n)
+	return n, err
 }
 
 // AccountDeltaSources returns each account's configured delta source, keyed by

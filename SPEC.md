@@ -52,7 +52,7 @@ OpenAPI: https://github.com/pocketsmith/api
 | `GET /users/{uid}/accounts` | Account list + balances | Every poll |
 | `GET /users/{uid}/budget?roll_up=1` | Per-category budget analysis | Every poll, unless `budgets.hide` |
 | `GET /users/{uid}/budget_summary` | Overall income vs expense header | Every poll, unless `budgets.hide` |
-| `GET /accounts/{aid}/transactions?start_date=&end_date=&updated_since=` | Month-to-date and year-to-date delta, per account. `updated_since` on a normal poll; the full window on the daily rebuild | Every poll, transaction-delta accounts only |
+| `GET /accounts/{aid}/transactions?start_date=&end_date=&updated_since=` | Month-to-date and year-to-date delta, per account. `updated_since` on a normal poll; the full window on the first sync; a 10-row page for its `Total` header as a count check | Every poll, transaction-delta accounts only |
 | `GET /users/{uid}/trend_analysis` | Historical budget actuals vs forecast | Not in v1 — see Storage |
 
 There is no `/me/accounts` alias — every collection endpoint is path-scoped to a
@@ -403,7 +403,8 @@ down migrations. Roughly 40 lines of Go — do not add a migration library.
 
 ## Poller
 
-- Runs once on startup, then on a `time.Ticker` at `refresh`.
+- Runs once on startup, then `refresh` after each successful poll, or one hour after a
+  failed one (`failedPollRetryInterval`; never longer than `refresh`).
 - Fetches everything for one cycle into memory first, then writes the whole cycle in a
   single transaction. A partial failure (e.g. the transactions fetch fails for one
   account) **discards the entire cycle** — write a `polls` row with `ok = 0` and the
@@ -445,9 +446,14 @@ to time out, so a poll normally fetches only the delta:
   transaction posting at a different amount) replace the old amount rather than add to
   it. A cached running total could not do this, which is why the cache stores rows and
   not a sum.
-- `updated_since` never reports deletions, so the window is rebuilt from scratch every
-  24 hours (`fullSyncInterval`). The window start moving (at most
-  once a month) also forces a rebuild, as does an account with no watermark yet.
+- There is no scheduled rebuild. One happens only when an account has no watermark (its
+  first sync, or no transactions at all), when the window has to start earlier than the
+  cached one, or when the count check below fails. The window start only moves later as
+  time passes, so none of these happen to an account with transactions in normal running.
+- `updated_since` never reports deletions, so after each incremental sync the cached row
+  count for the window is compared with the API's `Total` header for the same dates. A
+  mismatch logs a warning and rebuilds that account only. If the count is unavailable,
+  the check is skipped for that poll rather than failing it.
 
 `transaction_sync` holds one row per account: the cached window, the watermark, and when
 the window was last rebuilt.

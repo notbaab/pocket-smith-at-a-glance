@@ -28,6 +28,8 @@ type syncServer struct {
 	requests []txRequest
 
 	budgetRequests int
+	countRequests  int
+	omitTotal      bool
 }
 
 type txRequest struct {
@@ -75,12 +77,17 @@ func (s *syncServer) handleTransactions(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query()
 
 	s.mu.Lock()
-	s.requests = append(s.requests, txRequest{
-		AccountID:    id,
-		StartDate:    q.Get("start_date"),
-		EndDate:      q.Get("end_date"),
-		UpdatedSince: q.Get("updated_since"),
-	})
+	if q.Get("per_page") == "10" {
+		s.countRequests++
+	} else {
+		s.requests = append(s.requests, txRequest{
+			AccountID:    id,
+			StartDate:    q.Get("start_date"),
+			EndDate:      q.Get("end_date"),
+			UpdatedSince: q.Get("updated_since"),
+		})
+	}
+	omitTotal := s.omitTotal
 	all := append([]pocketsmith.Transaction(nil), s.txs[id]...)
 	s.mu.Unlock()
 
@@ -97,6 +104,9 @@ func (s *syncServer) handleTransactions(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		out = append(out, tx)
+	}
+	if !omitTotal {
+		w.Header().Set("Total", strconv.Itoa(len(out)))
 	}
 	json.NewEncoder(w).Encode(out)
 }
@@ -238,38 +248,66 @@ func TestBackdatedTransactionIsCounted(t *testing.T) {
 	}
 }
 
-func TestFullSyncDropsDeletedTransactions(t *testing.T) {
+func TestCountMismatchDropsDeletedTransactions(t *testing.T) {
+	kept := pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: 100, UpdatedAt: "2026-08-01T00:00:00Z"}
+	deleted := pocketsmith.Transaction{ID: 2, Date: "2026-08-05", Amount: 50, UpdatedAt: "2026-08-05T00:00:00Z"}
+	added := pocketsmith.Transaction{ID: 3, Date: "2026-08-06", Amount: 7, UpdatedAt: "2026-08-06T00:00:00Z"}
+
+	tests := []struct {
+		name  string
+		after []pocketsmith.Transaction
+		want  int64
+	}{
+		{"deleted", []pocketsmith.Transaction{kept}, 10000},
+		{"deleted and another added", []pocketsmith.Transaction{kept, added}, 10700},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := newSyncServer(t)
+			server.setTransactions(syncAccountID, kept, deleted)
+			p, st := newTestPoller(t, server.URL, "test-key")
+			ctx := context.Background()
+			p.pollOnce(ctx, "startup")
+
+			server.setTransactions(syncAccountID, tt.after...)
+			p.pollOnce(ctx, "ticker")
+			if got, _ := ytdDelta(t, st, syncAccountID); got != tt.want {
+				t.Errorf("ytd_delta = %d, want %d", got, tt.want)
+			}
+			if n := cachedTransactionCount(t, st, syncAccountID); n != len(tt.after) {
+				t.Errorf("cached transactions = %d, want %d", n, len(tt.after))
+			}
+
+			server.resetRequests()
+			p.pollOnce(ctx, "ticker")
+			for _, r := range server.txRequestsFor(syncAccountID) {
+				if r.UpdatedSince == "" {
+					t.Error("full sync repeated after the counts matched again")
+				}
+			}
+		})
+	}
+}
+
+func TestMissingCountDoesNotFailThePoll(t *testing.T) {
 	server := newSyncServer(t)
+	server.omitTotal = true
 	server.setTransactions(syncAccountID,
 		pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: 100, UpdatedAt: "2026-08-01T00:00:00Z"},
-		pocketsmith.Transaction{ID: 2, Date: "2026-08-05", Amount: 50, UpdatedAt: "2026-08-05T00:00:00Z"},
 	)
-	p, st := newTestPoller(t, server.URL, "test-key")
+	p, _ := newTestPoller(t, server.URL, "test-key")
 	ctx := context.Background()
 
 	p.pollOnce(ctx, "startup")
-
-	// Delete one upstream. An updated_since sync cannot see this.
-	server.setTransactions(syncAccountID,
-		pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: 100, UpdatedAt: "2026-08-01T00:00:00Z"},
-	)
-	p.pollOnce(ctx, "ticker")
-	if got, _ := ytdDelta(t, st, syncAccountID); got != 15000 {
-		t.Errorf("ytd_delta after incremental sync = %d, want 15000 (deletion is not yet visible)", got)
+	server.resetRequests()
+	if !p.pollOnce(ctx, "ticker") {
+		t.Error("poll failed because the count was unavailable")
 	}
-
-	// Age the last full sync past the rebuild interval.
-	if _, err := st.DB().Exec(`UPDATE transaction_sync SET full_sync_at = ? WHERE account_id = ?`,
-		testNow.Add(-2*fullSyncInterval).UTC().Format(time.RFC3339), syncAccountID); err != nil {
-		t.Fatalf("age full_sync_at: %v", err)
+	if server.countRequests == 0 {
+		t.Error("no count was requested")
 	}
-	p.pollOnce(ctx, "manual")
-
-	if got, _ := ytdDelta(t, st, syncAccountID); got != 10000 {
-		t.Errorf("ytd_delta after full sync = %d, want 10000 (the rebuild drops the deleted transaction)", got)
-	}
-	if n := cachedTransactionCount(t, st, syncAccountID); n != 1 {
-		t.Errorf("cached transactions = %d, want 1", n)
+	if reqs := server.txRequestsFor(syncAccountID); len(reqs) != 1 || reqs[0].UpdatedSince == "" {
+		t.Errorf("requests = %+v, want one incremental sync", reqs)
 	}
 }
 
@@ -370,6 +408,31 @@ func TestTransactionWindowStart(t *testing.T) {
 		}
 		if got := transactionWindowStart(now); got != tt.want {
 			t.Errorf("transactionWindowStart(%s) = %s, want %s", tt.now, got, tt.want)
+		}
+	}
+}
+
+func TestNoFullSyncWhileRunning(t *testing.T) {
+	server := newSyncServer(t)
+	server.setTransactions(syncAccountID,
+		pocketsmith.Transaction{ID: 1, Date: "2026-08-01", Amount: 100, UpdatedAt: "2026-08-01T00:00:00Z"},
+	)
+	p, _ := newTestPoller(t, server.URL, "test-key")
+	ctx := context.Background()
+
+	now := testNow
+	p.now = func() time.Time { return now }
+	p.pollOnce(ctx, "startup")
+	server.resetRequests()
+
+	for range 14 {
+		now = now.AddDate(0, 1, 0)
+		p.pollOnce(ctx, "ticker")
+	}
+
+	for _, r := range server.txRequestsFor(syncAccountID) {
+		if r.UpdatedSince == "" {
+			t.Errorf("full sync requested with start_date %s, want only incremental syncs", r.StartDate)
 		}
 	}
 }
