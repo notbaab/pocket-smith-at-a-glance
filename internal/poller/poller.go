@@ -76,6 +76,7 @@ func (p *Poller) Trigger() bool {
 
 func (p *Poller) pollOnce(ctx context.Context, reason string) {
 	started := time.Now()
+	slog.Info("poll started", "trigger", reason)
 	cctx, cancel := context.WithTimeout(ctx, pollTimeout)
 	defer cancel()
 
@@ -127,11 +128,13 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	if err != nil {
 		return store.PollResult{}, err
 	}
+	slog.Info("fetched accounts", "accounts", len(accounts))
 
 	budgetPkgs, err := p.client.Budget(ctx, userID)
 	if err != nil {
 		return store.PollResult{}, err
 	}
+	slog.Info("fetched budget", "categories", len(budgetPkgs))
 
 	now := time.Now().In(p.cfg.Location)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
@@ -146,6 +149,7 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 		return store.PollResult{}, err
 	}
 
+	slog.Info("syncing transactions")
 	mtd, ytd, err := p.syncDeltas(ctx, accounts, yearStart, monthStart, end)
 	if err != nil {
 		return store.PollResult{}, err

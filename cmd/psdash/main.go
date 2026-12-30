@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,6 +65,8 @@ func main() {
 		return
 	}
 
+	slog.Info("starting psdash", "config", *configPath, "db", cfg.DBPath, "refresh", cfg.RefreshInterval)
+
 	p := poller.New(cfg, client, st)
 	srv, err := server.New(cfg, st, p, *dev)
 	if err != nil {
@@ -74,12 +77,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Bind before the first poll so a bad address fails immediately, and so
+	// "listening" is only logged once the port is actually open.
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	slog.Info("listening at http://" + cfg.Listen)
+
 	go p.Run(ctx)
 
-	httpServer := &http.Server{Addr: cfg.Listen, Handler: srv.Routes()}
+	httpServer := &http.Server{Handler: srv.Routes()}
 	go func() {
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("listen", "err", err)
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("serve", "err", err)
 			os.Exit(1)
 		}
 	}()
