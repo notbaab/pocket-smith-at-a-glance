@@ -11,28 +11,23 @@ passes. Each checkpoint is a command the human runs and an expected output.
 
 ## Global rules — these apply to every stage
 
-1. **Do not add code comments.** No `//` explanation lines, no doc comments, no
-   `/* */` blocks, no commented-out code. The code must read on its own. The only text
-   allowed outside of code is in `.sql` migration files (where a short `--` note about
-   archive-vs-cache tables is permitted, because those already exist in the spec) and in
-   `.md` files. If you feel the urge to explain a line, rename the variable instead.
-2. **Do not add dependencies.** The entire allowed set is `modernc.org/sqlite` and
+1. **Do not add dependencies.** The entire allowed set is `modernc.org/sqlite` and
    `gopkg.in/yaml.v3`. No testify, no chi, no zerolog, no migration library, no
    `github.com/...` anything. Use `testing`, `net/http`, `log/slog`, `database/sql`.
-3. **SQL lives only in `internal/store`.** If a query string appears in any other
+2. **SQL lives only in `internal/store`.** If a query string appears in any other
    package, the stage fails.
-4. **The PocketSmith client exposes exactly one method:**
+3. **The PocketSmith client exposes exactly one method:**
    `get(ctx, path string, query url.Values) ([]byte, error)`. Lowercase `get`, plus
    whatever exported typed wrappers call it. No `http.MethodPost` / `MethodPut` /
    `MethodDelete` anywhere in the repo.
-5. **The developer key never appears** in a log line, an error string, a `polls.error`
+4. **The developer key never appears** in a log line, an error string, a `polls.error`
    value, a template, or `/healthz`.
-6. **No float money crosses the store boundary.** Floats become integer minor units in
+5. **No float money crosses the store boundary.** Floats become integer minor units in
    `internal/poller/transform.go` and nowhere else.
-7. Every file you create must be listed in the stage's file list. Do not invent extra
+6. Every file you create must be listed in the stage's file list. Do not invent extra
    packages or "helpers" files.
-8. Run `gofmt -l .` and `go vet ./...` before declaring a stage done. Both must be silent.
-9. Tests are `_test.go` files in the same package. Table-driven where there is more than
+7. Run `gofmt -l .` and `go vet ./...` before declaring a stage done. Both must be silent.
+8. Tests are `_test.go` files in the same package. Table-driven where there is more than
    one case.
 
 ### Final file layout (build toward this, nothing more)
@@ -242,9 +237,6 @@ go test ./internal/money/ -v 2>&1 | tail -20
 ```
 
 Expected: `PASS`, at least 9 subtests, `ok github.com/notbaab/psdash/internal/money`.
-
-Also run: `grep -rn "//" internal/money/*.go | grep -v "_test" ; echo "comment-check done"` —
-expected to print only `comment-check done`.
 
 ---
 
@@ -1507,35 +1499,58 @@ gofmt -l .
 go vet ./...
 go test ./...
 grep -rn "MethodPost\|MethodPut\|MethodDelete\|MethodPatch" internal/pocketsmith/
-grep -rn "^\s*//" internal/ cmd/ --include="*.go" | grep -v "_test.go" | grep -v "go:embed"
 ```
 
-Expected: first three silent/`PASS`; the two greps print nothing (the second is the
-no-comments check — `//go:embed` directives are the only permitted exception, along with
-the `-- ` notes inside `.sql` files).
+Expected: first three silent/`PASS`; the grep prints nothing.
 
-Then, by hand:
+Then, by hand. **Never run these against the real `data/psdash.db`**: it holds balance
+history that PocketSmith cannot give back. Make throwaway settings first, which use port
+8090 and keep everything in `/tmp/psdash-check`:
 
-1. **Cold start, no DB:** `rm -f data/psdash.db*`, start, hit `/` immediately → "waiting
-   for first sync", HTTP 200. Within one poll, a full dashboard.
-2. **Cold start, no network:** with an existing DB, turn off wifi, restart → last good
-   data plus the stale banner; `/healthz` shows the failure.
-3. **Bad key:** point `key_file` at a file containing `not-a-real-key`, start, then
-   `sqlite3 data/psdash.db "SELECT ok, error FROM polls ORDER BY id DESC LIMIT 3;"` →
-   `ok = 0`, a clear message, and the real key nowhere. Also
-   `grep -r "$(cat secrets/pocketsmith_key)" data/ *.log 2>/dev/null` → no match.
-4. **Two polls retained:** trigger a manual refresh after the startup poll, then
-   `SELECT COUNT(DISTINCT poll_id) FROM balance_samples;` → `2`.
-5. **Exchange rate:** `SELECT account_id, exchange_rate FROM balance_samples WHERE poll_id
-   = (SELECT MAX(id) FROM polls WHERE ok=1);` → every row populated, `1.0` for
-   base-currency accounts.
-6. **Kill mid-poll:** `kill -9` the process during a poll, restart → the DB opens and the
-   last complete poll renders.
-7. **No source tree:** `cp psdash /tmp/ && cd /tmp && ./psdash -config <abs path>` → runs
-   with no repo present.
+```bash
+mkdir -p /tmp/psdash-check && sed -e 's#^listen:.*#listen: "127.0.0.1:8090"#' -e "s#\./secrets/#$PWD/secrets/#" -e 's#\./data/#/tmp/psdash-check/#' config.yaml > /tmp/psdash-check/good.yaml
+```
 
-Write the results into `ACCEPTANCE.md` as a checklist with the actual command output for
-anything that failed.
+```bash
+echo not-a-real-key > /tmp/psdash-check/key && sed -e 's#^key_file:.*#key_file: "/tmp/psdash-check/key"#' -e 's#psdash\.db#bad.db#' /tmp/psdash-check/good.yaml > /tmp/psdash-check/bad.yaml
+```
+
+1. **First start, no database.** Start it and open <http://127.0.0.1:8090> straight away →
+   "Waiting for first sync". Reload after `poll ok` appears in the log → the full
+   dashboard. Stop it with Ctrl-C.
+
+   ```bash
+   rm -f /tmp/psdash-check/psdash.db* && ./psdash -config /tmp/psdash-check/good.yaml
+   ```
+
+2. **Force-quit mid-poll.** Run this after check 1. It kills the app one second into a
+   poll, before `poll ok` → `ok`, then `1|1`: one successful poll and no partial one.
+   Starting it again shows the dashboard at once.
+
+   ```bash
+   ./psdash -config /tmp/psdash-check/good.yaml & sleep 1; kill -9 $!; sleep 1; sqlite3 /tmp/psdash-check/psdash.db "PRAGMA integrity_check; SELECT ok, COUNT(*) FROM polls GROUP BY ok"
+   ```
+
+3. **Bad key.** Start it → the log says `status 401`, and the page shows that message on
+   the waiting screen. Stop it with Ctrl-C.
+
+   ```bash
+   ./psdash -config /tmp/psdash-check/bad.yaml
+   ```
+
+   Then check that your real key was not written anywhere → prints only `done`:
+
+   ```bash
+   grep -rlF "$(cat secrets/pocketsmith_key)" /tmp/psdash-check data; echo done
+   ```
+
+4. **No network.** Turn off wifi and start `good.yaml` → the last good data with an error
+   banner, and `ok: false` at <http://127.0.0.1:8090/healthz>.
+5. **No source tree.** Run a copy of the binary from an empty folder with an absolute
+   `-config` path → works as normal.
+
+Clean up with `rm -r /tmp/psdash-check`. Write the results into `ACCEPTANCE.md`, with the
+actual output for anything that failed.
 
 ---
 
@@ -1555,5 +1570,3 @@ anything that failed.
 | 9 | Prune + month-end | `balance_samples` count unchanged across `-prune` |
 | 10 | Delta source (transactions vs. balance-diff) | Balance-diff test trio passes; a seeded investment account shows a real MTD |
 | 11 | Acceptance | `ACCEPTANCE.md` complete |
-
-**Reminder for every stage: do not add code comments.**

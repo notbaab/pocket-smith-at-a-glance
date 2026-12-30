@@ -58,7 +58,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /accounts/reorder", s.handleReorderAccounts)
 	mux.HandleFunc("POST /cards/statement", s.handleSetStatementAmount)
 	mux.Handle("GET /assets/", s.assets.Handler())
-	return mux
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func (s *Server) parseTemplates() (*template.Template, error) {

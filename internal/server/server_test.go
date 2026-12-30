@@ -309,3 +309,36 @@ func TestHandleHealthAlwaysOK(t *testing.T) {
 		t.Errorf("OK = false, want true after successful poll")
 	}
 }
+
+func TestChangesFromOtherWebsitesAreBlocked(t *testing.T) {
+	srv, st := newTestServer(t)
+	recordSamplePoll(t, st)
+	mux := srv.Routes()
+
+	tests := []struct {
+		name    string
+		method  string
+		path    string
+		headers map[string]string
+		want    int
+	}{
+		{"another site", http.MethodPost, "/accounts/1/hide", map[string]string{"Origin": "http://evil.example"}, http.StatusForbidden},
+		{"another port on the same machine", http.MethodPost, "/accounts/1/hide", map[string]string{"Origin": "http://192.168.1.10:9000"}, http.StatusForbidden},
+		{"cross-site fetch metadata", http.MethodPost, "/accounts/1/hide", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+		{"the dashboard itself", http.MethodPost, "/accounts/1/hide", map[string]string{"Origin": "http://192.168.1.10:8080"}, http.StatusSeeOther},
+		{"a link from another site", http.MethodGet, "/", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "http://192.168.1.10:8080"+tt.path, nil)
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}

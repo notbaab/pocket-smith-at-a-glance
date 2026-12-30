@@ -1,0 +1,19 @@
+[Unit]
+Description=PocketSmith at a Glance
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=psdash
+WorkingDirectory=/opt/psdash
+ExecStart=/opt/psdash/psdash -config /opt/psdash/config.yaml
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/psdash/data
+
+[Install]
+WantedBy=multi-user.target

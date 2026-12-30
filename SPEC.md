@@ -25,7 +25,8 @@ a page render never touches the network.
   migrations all compile into the binary. No external asset directory at runtime, no
   third-party embedding tool.
 - **No JS framework.** `app.js` is a few dozen lines of vanilla JS.
-- **Deployment:** run the binary directly. Containerisation is a follow-on, not a v1
+- **Deployment:** run the binary directly; `README.md` covers a Linux server, with the
+  systemd units and backup script in `deploy/`. Containerisation is a follow-on, not a v1
   requirement — but don't do anything that would make it awkward (no absolute path
   assumptions outside config, no reliance on the working directory).
 
@@ -170,8 +171,8 @@ retention:
 - Relative paths resolve against the config file's directory, not the working
   directory. Create `db_path`'s parent directory if missing.
 - Fail fast with a clear message on: unreadable key file, unparseable config, invalid
-  timezone, invalid `refresh` duration, empty `savings_accounts`, `listen` of
-  `0.0.0.0` without the override flag.
+  timezone, invalid `refresh` duration, invalid `cards` or `expenses` entries, `listen`
+  of `0.0.0.0` without the override flag.
 - Config is read once at startup. Changing it requires a restart. No hot reload.
 - **The account list is not configured.** Every account PocketSmith returns is
   discovered automatically on each poll. Which ones show on the dashboard, their
@@ -421,10 +422,10 @@ being rendered.
 Exempt from pruning, permanently:
 
 - `balance_samples` — the archive. Deleting a row destroys information the API cannot
-  return. At 30-minute polling this is a few hundred KB a year; there is no size
+  return. At 12-hour polling this is a few KB a day at most; there is no size
   argument for pruning it.
 - `polls` — never deleted, because `balance_samples` joins to it for timestamps. One
-  row per poll is ~17k rows a year, which is nothing. This is also why
+  row per poll is under a thousand rows a year, which is nothing. This is also why
   `balance_samples` does **not** declare `ON DELETE CASCADE` while the cache tables do:
   a cascade reaching the archive would be a silent data-loss bug.
 - `month_end_balances`, `transaction_account_balances`, `accounts`,
@@ -772,10 +773,13 @@ Structural constraints, not style preferences. A violation is a bug.
    `--allow-any-interface` is passed explicitly.
 8. **No external exposure.** No reverse proxy entry, no public DNS record. LAN-only is
    the accepted trust boundary.
-9. **Nothing deletes from `balance_samples`, `transaction_account_balances`,
-   `month_end_balances`, or `polls`.** They
-   record what the API cannot return. Only the render-cache tables are prunable, and
-   only they carry `ON DELETE CASCADE`.
+9. **Changes only come from the dashboard.** With no login, any website open in the
+   user's browser could otherwise submit a form to the app. `http.CrossOriginProtection`
+   wraps every route and answers those requests with 403.
+10. **Nothing deletes from `balance_samples`, `transaction_account_balances`,
+    `month_end_balances`, or `polls`.** They
+    record what the API cannot return. Only the render-cache tables are prunable, and
+    only they carry `ON DELETE CASCADE`.
 
 ---
 
@@ -825,6 +829,11 @@ These are deferred, not forbidden — the schema is shaped to allow them.
   copy with no source directory present on disk.
 - Grepping for `http.MethodPost`, `MethodPut`, `MethodDelete` against the PocketSmith
   client returns nothing.
+- A `POST` with another site's `Origin` header gets 403 and changes nothing.
+- `-statements` lists each card's past estimates next to what was paid; most match to the
+  cent, and the rest are explained by charges made around the closing day.
+- The Expenses section's "left over" equals the balance minus every counted amount, and a
+  payment stays counted until it leaves the account.
 - `go vet ./...` clean; the binary runs on a machine with no source tree and no cgo
   toolchain.
 
