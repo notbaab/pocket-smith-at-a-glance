@@ -56,6 +56,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /accounts/{id}/goal", s.handleSetGoal)
 	mux.HandleFunc("POST /accounts/{id}/delta-source", s.handleSetDeltaSource)
 	mux.HandleFunc("POST /accounts/reorder", s.handleReorderAccounts)
+	mux.HandleFunc("POST /cards/statement", s.handleSetStatementAmount)
 	mux.Handle("GET /assets/", s.assets.Handler())
 	return mux
 }
@@ -65,6 +66,9 @@ func (s *Server) parseTemplates() (*template.Template, error) {
 		"asset":     s.assets.Path,
 		"pct":       pct,
 		"shortDate": shortDate,
+		"coverageRow": func(row view.CoverageRow, currency string) map[string]any {
+			return map[string]any{"Row": row, "Currency": currency}
+		},
 	}
 	if s.dev {
 		return template.New("index.html").Funcs(funcs).ParseFiles("internal/server/templates/index.html")
@@ -99,6 +103,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		data.Page = view.Build(snap, h, s.cfg)
+		data.Page.Coverage = s.buildCoverage(ctx)
 	}
 
 	tmpl := s.tmpl

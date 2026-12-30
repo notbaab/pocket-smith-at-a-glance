@@ -146,6 +146,20 @@ budgets:
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true
 
+cards:                             # credit cards to estimate statements for
+  - name: "Everyday Card"          # exactly as the individual account is named in PocketSmith
+    closing_day: 3                 # last day covered by each statement
+    due_day: 1                     # day the payment is taken
+    from_expenses: true            # paid from the account under expenses:
+  - name: "Card Not In PocketSmith"
+    due_day: 31
+    manual: true                   # you type each statement on the dashboard
+
+expenses:                          # shows whether this account covers what's coming
+  account: "Expenses"              # exactly as the individual account is named in PocketSmith
+  bills:
+    - {name: "Daycare", amount: 2000.00, day: 27}
+
 retention:
   budget_cache_days: 90            # render-cache tables only; 0 disables pruning.
                                    # balance_samples is never pruned.
@@ -312,6 +326,15 @@ CREATE TABLE transaction_account_balances (
     balance                INTEGER NOT NULL,  -- minor units, transaction account currency
     balance_date           TEXT NOT NULL,     -- YYYY-MM-DD
     PRIMARY KEY (poll_id, transaction_account_id)
+);
+
+-- User input. Statement amounts typed on the dashboard.
+CREATE TABLE statement_amounts (
+    card       TEXT NOT NULL,         -- card name from the config
+    due_on     TEXT NOT NULL,         -- YYYY-MM-DD
+    amount     INTEGER NOT NULL,      -- minor units, positive magnitude
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (card, due_on)
 );
 
 -- UI state, not observed data. hidden/goal/sort_order are user intent set from the dashboard.
@@ -521,6 +544,7 @@ fallback used only when transactions are empty.
 | `POST /accounts/{id}/goal` | Sets (or clears, if `goal` is blank) an account's savings goal; 303 back to `/` |
 | `POST /accounts/{id}/delta-source` | Sets whether an account's MTD/YTD comes from transactions or from a balance diff; 303 back to `/` |
 | `POST /accounts/reorder` | Sets the display order of visible accounts from a comma-separated `order` list of account IDs (drag-and-drop, JS-driven); 204, no redirect |
+| `POST /cards/statement` | Sets (or clears, if `amount` is blank) a card's statement for one due date; 303 back to `/` |
 
 - Handlers query SQLite and render. They never call the PocketSmith API inline, under
   any condition, including the empty-database case. Page loads are always fast.
@@ -553,6 +577,46 @@ var staticFS embed.FS
 - A `-dev` flag swaps both FSes for `os.DirFS` on the source directories and re-parses
   templates per request, so CSS and markup changes don't need a rebuild. `-dev` must
   not change any behaviour other than asset loading.
+
+---
+
+## Statement estimates
+
+PocketSmith never sees card statements, so `internal/statement` works them out from the
+cards listed in the config. `psdash -statements` prints them from the last poll without
+touching the network, and the Expenses section on the dashboard uses them.
+
+- **Estimate.** What was owed at the end of the closing day: the current balance with
+  every transaction dated after it undone. This needs no balance from the day itself.
+- **Closing day.** Statements close at the end of `closing_day`, clamped to the length of
+  the month, so on the day itself the previous statement is still the current one.
+- **Paid.** The largest credit within 5 days of the due date that covers at least half the
+  estimate. Once found, it is the true statement amount and nothing is outstanding.
+- **Correction.** A card's balance can disagree with its transactions by a fixed amount.
+  If at least 3 of the current and last 6 statements missed the payment by the same
+  amount, and that is the most common result, it is subtracted from every estimate.
+- **Accuracy.** A charge dated on or before the closing day can be billed on the next
+  statement, so estimates are sometimes off by whatever posted around that day.
+
+---
+
+## Expenses coverage
+
+`internal/coverage` answers one question: can the account under `expenses:` pay for
+everything coming up? It adds up the current statement of every `from_expenses` card and
+the next occurrence of each bill, and subtracts that from the account's balance. Income
+is not counted. Cards without `from_expenses` are listed but not counted.
+
+- **Amounts.** A payment found on the card beats an amount typed on the dashboard, which
+  beats the estimate. Typed amounts live in `statement_amounts`, keyed by card and due
+  date, so each applies to one statement only. A `manual` card has no estimate, and the
+  section says so when its amount is missing.
+- **Withdrawals.** A card often shows a payment before it leaves the account. The amount
+  stays counted until a matching withdrawal appears, or for 7 days after the due date,
+  even if the next statement closes in between.
+- **Bills.** A bill moves to its next month once a withdrawal within 10% of its amount
+  appears from 5 days before to 7 days after its day.
+- A problem such as a renamed account shows inside the section; the page still renders.
 
 ---
 
@@ -646,9 +710,12 @@ Page order:
    delta, a "hide" action, and an editable goal. If a goal is set, a progress bar with
    `balance / goal` and the remaining amount. Hidden accounts collapse into a "show
    hidden" disclosure with a "restore" action per account.
-3. **Budget summary** — income actual vs forecast, expense actual vs forecast, with the
+3. **Expenses coverage** — balance, needed, and left over, then each bill with its due
+   date, amount, status, and a form to type the real statement. Hidden without an
+   `expenses.account`.
+4. **Budget summary** — income actual vs forecast, expense actual vs forecast, with the
    period dates.
-4. **Budget categories** — name, spent vs budgeted, progress bar, period dates. Colour
+5. **Budget categories** — name, spent vs budgeted, progress bar, period dates. Colour
    by status: normal under 80%, warning 80–100%, over above 100%. Never rely on colour
    alone — over-budget rows carry a text marker too.
 
@@ -778,6 +845,8 @@ internal/store/read.go                // LatestPoll, Health, history queries
 internal/store/migrations/0001_init.sql
 internal/poller/poller.go             // ticker, manual trigger, throttle
 internal/poller/transform.go          // API types -> store rows; sign + float normalisation
+internal/statement/statement.go       // credit card statement estimates
+internal/coverage/coverage.go         // does the expenses account cover what is due
 internal/view/view.go                 // store rows -> render structs
 internal/server/server.go
 internal/server/assets.go             // embed, fingerprint, -dev switch

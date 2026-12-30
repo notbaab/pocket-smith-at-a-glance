@@ -30,6 +30,7 @@ func main() {
 	probe := flag.String("probe", "", "probe a PocketSmith endpoint: me, accounts, budget, budget_summary, transactions")
 	account := flag.Int64("account", 0, "account id, required for -probe transactions")
 	prune := flag.Bool("prune", false, "prune render-cache tables per the retention window and exit")
+	statements := flag.Bool("statements", false, "print credit card statement estimates from the last poll and exit")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath, *allowAnyInterface)
@@ -49,6 +50,14 @@ func main() {
 
 	if *probe != "" {
 		if err := runProbe(client, *probe, *account); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *statements {
+		if err := printStatements(context.Background(), os.Stdout, st, cfg); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

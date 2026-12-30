@@ -252,3 +252,27 @@ func (s *Store) GetMeta(ctx context.Context, key string) (string, bool, error) {
 	}
 	return value, true, nil
 }
+
+func (s *Store) LatestTransactionAccounts(ctx context.Context) ([]TransactionAccountRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT ta.id, ta.account_id, ta.name, COALESCE(ta.type, ''), ta.currency, b.balance, b.balance_date
+		FROM transaction_account_balances b
+		JOIN transaction_accounts ta ON ta.id = b.transaction_account_id
+		WHERE b.poll_id = (SELECT MAX(id) FROM polls WHERE ok = 1)
+		ORDER BY ta.id
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var accounts []TransactionAccountRow
+	for rows.Next() {
+		var a TransactionAccountRow
+		if err := rows.Scan(&a.ID, &a.AccountID, &a.Name, &a.Type, &a.Currency, &a.Balance, &a.BalanceDate); err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, a)
+	}
+	return accounts, rows.Err()
+}

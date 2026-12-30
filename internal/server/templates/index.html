@@ -1,3 +1,26 @@
+{{define "coverage-row"}}
+          <tr class="coverage-{{.Row.Status}}">
+            <td>{{.Row.Name}}</td>
+            <td>{{shortDate .Row.DueOn}}</td>
+            <td class="coverage-amount">{{if .Row.HasAmount}}{{.Row.Amount.String}}{{else}}&mdash;{{end}}</td>
+            <td>{{.Row.StatusLabel}}</td>
+            <td{{if .Row.HasAccruing}} class="coverage-accruing"{{end}}>{{if .Row.HasAccruing}}{{.Row.Accruing.String}}{{end}}</td>
+            <td>
+              {{if .Row.Editable}}
+              <details class="statement-edit"{{if not .Row.HasAmount}} open{{end}}>
+                <summary>{{if .Row.IsEntered}}Change{{else}}Enter actual{{end}}</summary>
+                <form method="post" action="/cards/statement">
+                  <input type="hidden" name="card" value="{{.Row.Name}}">
+                  <input type="hidden" name="due_on" value="{{.Row.DueKey}}">
+                  <input type="hidden" name="currency" value="{{.Currency}}">
+                  <input type="text" inputmode="decimal" name="amount" placeholder="{{if .Row.IsEntered}}Blank to clear{{else}}Statement{{end}}" aria-label="Statement amount for {{.Row.Name}}">
+                  <button type="submit">Save</button>
+                </form>
+              </details>
+              {{end}}
+            </td>
+          </tr>
+{{end}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -136,6 +159,51 @@
       </details>
       {{end}}
     </section>
+
+    {{with .Page.Coverage}}
+    <section class="coverage">
+      <h2>Can {{.Account}} cover what&rsquo;s coming?</h2>
+      {{if .Error}}
+      <p class="error-banner">{{.Error}}</p>
+      {{else}}
+      {{$currency := .Currency}}
+      <div class="summary-grid">
+        <div class="summary-card">
+          <div class="summary-label">In {{.Account}}</div>
+          <div class="summary-value">{{.Balance.String}}</div>
+        </div>
+        <div class="summary-card">
+          <div class="summary-label">Needed</div>
+          <div class="summary-value">{{.Needed.String}}</div>
+        </div>
+        <div class="summary-card coverage-left {{if ge .Left.Minor 0}}positive{{else}}negative{{end}}">
+          <div class="summary-label">{{if ge .Left.Minor 0}}Left over{{else}}Short by{{end}}</div>
+          <div class="summary-value">{{.Left.Abs.String}}</div>
+          {{if .Incomplete}}<div class="summary-period">Some amounts are still missing</div>{{end}}
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Bill</th>
+            <th>Due</th>
+            <th>Amount</th>
+            <th>Status</th>
+            <th>Since closing</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Expenses}}{{template "coverage-row" (coverageRow . $currency)}}{{end}}
+          {{if .Elsewhere}}
+          <tr class="coverage-divider"><td colspan="6">Paid from other accounts, not counted above</td></tr>
+          {{range .Elsewhere}}{{template "coverage-row" (coverageRow . $currency)}}{{end}}
+          {{end}}
+        </tbody>
+      </table>
+      {{end}}
+    </section>
+    {{end}}
 
     {{if .Page.ShowBudgets}}
     <section class="summary">

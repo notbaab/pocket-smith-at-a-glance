@@ -168,3 +168,24 @@ func (s *Store) AccountDeltaSources(ctx context.Context) (map[int64]string, erro
 	}
 	return sources, rows.Err()
 }
+
+func (s *Store) TransactionAccountTransactions(ctx context.Context, transactionAccountID int64) ([]TransactionRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, date, amount, updated_at, transaction_account_id FROM transactions
+		WHERE transaction_account_id = ? ORDER BY date, id
+	`, transactionAccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var txs []TransactionRow
+	for rows.Next() {
+		var t TransactionRow
+		if err := rows.Scan(&t.ID, &t.Date, &t.Amount, &t.UpdatedAt, &t.TransactionAccountID); err != nil {
+			return nil, err
+		}
+		txs = append(txs, t)
+	}
+	return txs, rows.Err()
+}

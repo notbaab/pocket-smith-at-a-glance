@@ -19,6 +19,25 @@ type Budgets struct {
 	HideTransfers    bool    `yaml:"hide_transfers"`
 }
 
+type Card struct {
+	Name         string `yaml:"name"`
+	ClosingDay   int    `yaml:"closing_day"`
+	DueDay       int    `yaml:"due_day"`
+	Manual       bool   `yaml:"manual"`
+	FromExpenses bool   `yaml:"from_expenses"`
+}
+
+type Bill struct {
+	Name   string  `yaml:"name"`
+	Amount float64 `yaml:"amount"`
+	Day    int     `yaml:"day"`
+}
+
+type Expenses struct {
+	Account string `yaml:"account"`
+	Bills   []Bill `yaml:"bills"`
+}
+
 type Retention struct {
 	BudgetCacheDays int `yaml:"budget_cache_days"`
 }
@@ -30,6 +49,8 @@ type Config struct {
 	Refresh   string    `yaml:"refresh"`
 	Timezone  string    `yaml:"timezone"`
 	Budgets   Budgets   `yaml:"budgets"`
+	Cards     []Card    `yaml:"cards"`
+	Expenses  Expenses  `yaml:"expenses"`
 	Retention Retention `yaml:"retention"`
 
 	RefreshInterval time.Duration  `yaml:"-"`
@@ -100,5 +121,53 @@ func Load(path string, allowAnyInterface bool) (*Config, error) {
 		return nil, fmt.Errorf("listen %q binds all interfaces; pass --allow-any-interface to override", cfg.Listen)
 	}
 
+	if err := validateCards(cfg.Cards); err != nil {
+		return nil, err
+	}
+	if err := validateExpenses(cfg.Expenses); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
+}
+
+func validateCards(cards []Card) error {
+	seen := make(map[string]bool, len(cards))
+	for _, c := range cards {
+		if c.Name == "" {
+			return fmt.Errorf("every card needs a name")
+		}
+		if seen[c.Name] {
+			return fmt.Errorf("card %q is listed twice", c.Name)
+		}
+		seen[c.Name] = true
+		if c.Manual && c.ClosingDay != 0 {
+			return fmt.Errorf("card %q: a manual card has no closing_day", c.Name)
+		}
+		if !c.Manual && (c.ClosingDay < 1 || c.ClosingDay > 31) {
+			return fmt.Errorf("card %q: closing_day must be 1 to 31, got %d", c.Name, c.ClosingDay)
+		}
+		if c.DueDay < 1 || c.DueDay > 31 {
+			return fmt.Errorf("card %q: due_day must be 1 to 31, got %d", c.Name, c.DueDay)
+		}
+	}
+	return nil
+}
+
+func validateExpenses(e Expenses) error {
+	if e.Account == "" && len(e.Bills) > 0 {
+		return fmt.Errorf("expenses: bills need an account")
+	}
+	for _, b := range e.Bills {
+		if b.Name == "" {
+			return fmt.Errorf("every expenses bill needs a name")
+		}
+		if b.Amount <= 0 {
+			return fmt.Errorf("bill %q: amount must be positive, got %v", b.Name, b.Amount)
+		}
+		if b.Day < 1 || b.Day > 31 {
+			return fmt.Errorf("bill %q: day must be 1 to 31, got %d", b.Name, b.Day)
+		}
+	}
+	return nil
 }

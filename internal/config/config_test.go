@@ -76,6 +76,60 @@ func TestLoadBudgetsHide(t *testing.T) {
 	}
 }
 
+func TestLoadCards(t *testing.T) {
+	load := func(cards string) (*Config, error) {
+		return Load(writeFiles(t, validBody+"cards:\n"+cards, "secret-key"), false)
+	}
+
+	cfg, err := load("  - {name: Card A, closing_day: 3, due_day: 1}\n")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if want := (Card{Name: "Card A", ClosingDay: 3, DueDay: 1}); len(cfg.Cards) != 1 || cfg.Cards[0] != want {
+		t.Errorf("Cards = %+v, want [%+v]", cfg.Cards, want)
+	}
+
+	for name, cards := range map[string]string{
+		"no name":                 "  - {closing_day: 3, due_day: 1}\n",
+		"no closing day":          "  - {name: Card A, due_day: 1}\n",
+		"due day too big":         "  - {name: Card A, closing_day: 3, due_day: 32}\n",
+		"manual with closing day": "  - {name: Card A, closing_day: 3, due_day: 1, manual: true}\n",
+		"listed twice":            "  - {name: Card A, closing_day: 3, due_day: 1}\n  - {name: Card A, closing_day: 4, due_day: 1}\n",
+	} {
+		if _, err := load(cards); err == nil {
+			t.Errorf("%s: Load() succeeded, want error", name)
+		}
+	}
+}
+
+func TestLoadExpenses(t *testing.T) {
+	load := func(expenses string) (*Config, error) {
+		return Load(writeFiles(t, validBody+expenses, "secret-key"), false)
+	}
+
+	cfg, err := load("cards:\n  - {name: Apple, due_day: 31, manual: true, from_expenses: true}\nexpenses:\n  account: Expenses\n  bills:\n    - {name: Daycare, amount: 2274.30, day: 27}\n")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.Cards[0].Manual || !cfg.Cards[0].FromExpenses {
+		t.Errorf("Cards[0] = %+v, want manual and from expenses", cfg.Cards[0])
+	}
+	if want := (Bill{Name: "Daycare", Amount: 2274.30, Day: 27}); cfg.Expenses.Account != "Expenses" || cfg.Expenses.Bills[0] != want {
+		t.Errorf("Expenses = %+v, want account Expenses with %+v", cfg.Expenses, want)
+	}
+
+	for name, body := range map[string]string{
+		"no account": "expenses:\n  bills:\n    - {name: Daycare, amount: 10, day: 27}\n",
+		"no name":    "expenses:\n  account: Expenses\n  bills:\n    - {amount: 10, day: 27}\n",
+		"no amount":  "expenses:\n  account: Expenses\n  bills:\n    - {name: Daycare, day: 27}\n",
+		"bad day":    "expenses:\n  account: Expenses\n  bills:\n    - {name: Daycare, amount: 10, day: 32}\n",
+	} {
+		if _, err := load(body); err == nil {
+			t.Errorf("%s: Load() succeeded, want error", name)
+		}
+	}
+}
+
 func TestLoadListenAllInterfaces(t *testing.T) {
 	body := strings.Replace(validBody, `listen: "127.0.0.1:8080"`, `listen: "0.0.0.0:8080"`, 1)
 	path := writeFiles(t, body, "secret-key")

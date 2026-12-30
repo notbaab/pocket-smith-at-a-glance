@@ -13,6 +13,20 @@ budgets:
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true
 
+# cards:                             # credit cards to estimate statements for
+#   - name: "Everyday Card"          # exactly as the individual account is named in PocketSmith
+#     closing_day: 3                 # last day covered by each statement
+#     due_day: 1                     # day the payment is taken
+#     from_expenses: true            # paid from the account under expenses:
+#   - name: "Card Not In PocketSmith"
+#     due_day: 31
+#     manual: true                   # you type each statement on the dashboard
+
+# expenses:                          # shows whether this account covers what's coming
+#   account: "Expenses"              # exactly as the individual account is named in PocketSmith
+#   bills:
+#     - {name: "Daycare", amount: 2000.00, day: 27}
+
 retention:
   budget_cache_days: 90            # render-cache tables only; 0 disables pruning.
                                    # balance_samples is never pruned.

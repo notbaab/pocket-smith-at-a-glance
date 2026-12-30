@@ -20,6 +20,7 @@ type Page struct {
 	SavingsYearDelta money.Money
 	Savings          []AccountRow
 	Hidden           []AccountRow
+	Coverage         *Coverage
 	Summary          SummaryRow
 	ShowBudgets      bool
 	Budgets          []BudgetRow
