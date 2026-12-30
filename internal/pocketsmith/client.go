@@ -22,6 +22,9 @@ const (
 	maxRetryAfter = 30 * time.Second
 	// maxBodyBytes bounds a single response body.
 	maxBodyBytes = 8 << 20
+	transactionsPerPage = 1000
+	// If you hit 20,000 transactions you ahve a shopping problem
+	maxPages = 20
 )
 
 type Client struct {
@@ -175,7 +178,7 @@ func (c *Client) getPaged(ctx context.Context, path string, query url.Values) ([
 	if len(query) > 0 {
 		u += "?" + query.Encode()
 	}
-	for page := 0; page < 20; page++ {
+	for range maxPages {
 		body, header, err := c.fetch(ctx, path, u)
 		if err != nil {
 			return nil, err
@@ -184,11 +187,11 @@ func (c *Client) getPaged(ctx context.Context, path string, query url.Values) ([
 
 		next := nextLink(header.Get("Link"))
 		if next == "" {
-			break
+			return pages, nil
 		}
 		u = next
 	}
-	return pages, nil
+	return nil, fmt.Errorf("get %s: more than %d pages", path, maxPages)
 }
 
 func nextLink(header string) string {
@@ -283,7 +286,11 @@ func (c *Client) BudgetSummary(ctx context.Context, userID int64, period string,
 // transactions changed since then, which is how an incremental sync picks up
 // backdated inserts and edits alike.
 func (c *Client) Transactions(ctx context.Context, accountID int64, start, end, updatedSince string) ([]Transaction, error) {
-	q := url.Values{"start_date": {start}, "end_date": {end}}
+	q := url.Values{
+		"start_date": {start},
+		"end_date":   {end},
+		"per_page":   {strconv.Itoa(transactionsPerPage)},
+	}
 	if updatedSince != "" {
 		q.Set("updated_since", updatedSince)
 	}

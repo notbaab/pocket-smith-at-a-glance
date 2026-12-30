@@ -2,8 +2,10 @@ package pocketsmith
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,6 +121,51 @@ func TestGetPagedRetriesPerPage(t *testing.T) {
 	}
 	if got := calls.Load(); got != 3 {
 		t.Errorf("requests = %d, want 3", got)
+	}
+}
+
+func pagedTransactions(t *testing.T, total int) *httptest.Server {
+	t.Helper()
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		perPage, page := 30, 1
+		if v, err := strconv.Atoi(q.Get("per_page")); err == nil {
+			perPage = v
+		}
+		if v, err := strconv.Atoi(q.Get("page")); err == nil {
+			page = v
+		}
+		txs := []Transaction{}
+		for id := (page-1)*perPage + 1; id <= min(page*perPage, total); id++ {
+			txs = append(txs, Transaction{ID: int64(id)})
+		}
+		if page*perPage < total {
+			q.Set("page", strconv.Itoa(page+1))
+			w.Header().Set("Link", `<`+server.URL+r.URL.Path+`?`+q.Encode()+`>; rel="next"`)
+		}
+		json.NewEncoder(w).Encode(txs)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestTransactionsFetchesEveryPage(t *testing.T) {
+	server := pagedTransactions(t, 2500)
+	txs, err := newRetryClient(t, server.URL).Transactions(context.Background(), 1, "2026-01-01", "2026-12-31", "")
+	if err != nil {
+		t.Fatalf("Transactions() error = %v", err)
+	}
+	if len(txs) != 2500 {
+		t.Errorf("len(txs) = %d, want 2500", len(txs))
+	}
+}
+
+func TestTransactionsErrorsRatherThanTruncating(t *testing.T) {
+	server := pagedTransactions(t, maxPages*transactionsPerPage+1)
+	txs, err := newRetryClient(t, server.URL).Transactions(context.Background(), 1, "2026-01-01", "2026-12-31", "")
+	if err == nil {
+		t.Fatalf("Transactions() returned %d transactions and no error, want an error past the page cap", len(txs))
 	}
 }
 

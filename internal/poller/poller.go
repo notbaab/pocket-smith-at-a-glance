@@ -23,7 +23,8 @@ const (
 	fullSyncInterval = 24 * time.Hour
 	// deltaSourceBalances marks accounts whose MTD/YTD deltas are derived from
 	// month-end balance samples, so their transactions are never fetched.
-	deltaSourceBalances = "balances"
+	deltaSourceBalances       = "balances"
+	transactionLookbackMonths = 6
 )
 
 type Poller struct {
@@ -33,6 +34,7 @@ type Poller struct {
 	trigger    chan string
 	mu         sync.Mutex
 	lastManual time.Time
+	now        func() time.Time
 }
 
 func New(cfg *config.Config, c *pocketsmith.Client, s *store.Store) *Poller {
@@ -41,6 +43,7 @@ func New(cfg *config.Config, c *pocketsmith.Client, s *store.Store) *Poller {
 		client:  c,
 		store:   s,
 		trigger: make(chan string, 1),
+		now:     time.Now,
 	}
 }
 
@@ -106,12 +109,21 @@ func (p *Poller) pollOnce(ctx context.Context, reason string) {
 }
 
 func (p *Poller) maybeRecordMonthEnd(ctx context.Context) error {
-	now := time.Now().In(p.cfg.Location)
+	now := p.now().In(p.cfg.Location)
 	return p.store.RecordMonthEnd(ctx, prevMonth(now, p.cfg.Location))
 }
 
 func prevMonth(now time.Time, loc *time.Location) string {
 	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, -1, 0).Format("2006-01")
+}
+
+func transactionWindowStart(now time.Time) string {
+	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, now.Location())
+	lookback := time.Date(now.Year(), now.Month()-transactionLookbackMonths, 1, 0, 0, 0, 0, now.Location())
+	if lookback.Before(yearStart) {
+		return lookback.Format("2006-01-02")
+	}
+	return yearStart.Format("2006-01-02")
 }
 
 func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
@@ -130,13 +142,8 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	}
 	slog.Info("fetched accounts", "accounts", len(accounts))
 
-	budgetPkgs, err := p.client.Budget(ctx, userID)
-	if err != nil {
-		return store.PollResult{}, err
-	}
-	slog.Info("fetched budget", "categories", len(budgetPkgs))
-
-	now := time.Now().In(p.cfg.Location)
+	now := p.now().In(p.cfg.Location)
+	windowStart := transactionWindowStart(now)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
 	yearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01-02")
 	end := now.Format("2006-01-02")
@@ -144,33 +151,46 @@ func (p *Poller) fetch(ctx context.Context) (store.PollResult, error) {
 	result.PrevMonth = prevMonth(now, p.cfg.Location)
 	result.YearStartMonth = time.Date(now.Year()-1, 12, 1, 0, 0, 0, 0, p.cfg.Location).Format("2006-01")
 
-	summary, err := p.client.BudgetSummary(ctx, userID, "months", 1, monthStart, end)
-	if err != nil {
+	if p.cfg.Budgets.Hide {
+		slog.Info("budget hidden, skipping fetch")
+	} else if err := p.fetchBudget(ctx, userID, monthStart, end, &result); err != nil {
 		return store.PollResult{}, err
 	}
 
 	slog.Info("syncing transactions")
-	mtd, ytd, err := p.syncDeltas(ctx, accounts, yearStart, monthStart, end)
+	mtd, ytd, err := p.syncDeltas(ctx, accounts, windowStart, yearStart, monthStart, end)
 	if err != nil {
 		return store.PollResult{}, err
 	}
 
 	accountRows, balanceRows := transformAccounts(accounts, baseCurrency, mtd, ytd)
-	categoryRows, budgetRows := transformBudget(budgetPkgs, baseCurrency)
 
 	result.Accounts = accountRows
 	result.Balances = balanceRows
-	result.Categories = categoryRows
-	result.Budgets = budgetRows
-	result.Summary = transformSummary(summary, baseCurrency)
 
 	return result, nil
+}
+
+func (p *Poller) fetchBudget(ctx context.Context, userID int64, monthStart, end string, result *store.PollResult) error {
+	pkgs, err := p.client.Budget(ctx, userID)
+	if err != nil {
+		return err
+	}
+	summary, err := p.client.BudgetSummary(ctx, userID, "months", 1, monthStart, end)
+	if err != nil {
+		return err
+	}
+	slog.Info("fetched budget", "categories", len(pkgs))
+
+	result.Categories, result.Budgets = transformBudget(pkgs, result.BaseCurrency)
+	result.Summary = transformSummary(summary, result.BaseCurrency)
+	return nil
 }
 
 // syncDeltas brings the local transaction cache up to date and sums the
 // month-to-date and year-to-date deltas from it. Accounts whose delta comes from
 // balance samples are skipped entirely — their transactions are never displayed.
-func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account, yearStart, monthStart, end string) (map[int64]int64, map[int64]int64, error) {
+func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account, windowStart, yearStart, monthStart, end string) (map[int64]int64, map[int64]int64, error) {
 	sources, err := p.store.AccountDeltaSources(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -182,7 +202,7 @@ func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account,
 		if sources[a.ID] == deltaSourceBalances {
 			continue
 		}
-		if err := p.syncAccount(ctx, a, yearStart, end); err != nil {
+		if err := p.syncAccount(ctx, a, windowStart, end); err != nil {
 			return nil, nil, err
 		}
 		y, err := p.store.SumTransactions(ctx, a.ID, yearStart, end)
@@ -201,23 +221,23 @@ func (p *Poller) syncDeltas(ctx context.Context, accounts []pocketsmith.Account,
 
 // syncAccount refreshes one account's cached transactions, rebuilding the whole
 // window when it is due and otherwise fetching only what changed.
-func (p *Poller) syncAccount(ctx context.Context, a pocketsmith.Account, yearStart, end string) error {
+func (p *Poller) syncAccount(ctx context.Context, a pocketsmith.Account, windowStart, end string) error {
 	state, err := p.store.TransactionSyncState(ctx, a.ID)
 	if err != nil {
 		return err
 	}
 
-	now := time.Now()
-	if state.NeedsFullSync(yearStart, fullSyncInterval, now) {
-		txs, err := p.client.Transactions(ctx, a.ID, yearStart, end, "")
+	now := p.now()
+	if state.NeedsFullSync(windowStart, fullSyncInterval, now) {
+		txs, err := p.client.Transactions(ctx, a.ID, windowStart, end, "")
 		if err != nil {
 			return err
 		}
 		slog.Info("transaction full sync", "account", a.ID, "transactions", len(txs))
-		return p.store.ReplaceTransactionWindow(ctx, a.ID, yearStart, end, transactionRows(txs, a.CurrencyCode), now)
+		return p.store.ReplaceTransactionWindow(ctx, a.ID, windowStart, end, transactionRows(txs, a.CurrencyCode), now)
 	}
 
-	txs, err := p.client.Transactions(ctx, a.ID, yearStart, end, state.Watermark)
+	txs, err := p.client.Transactions(ctx, a.ID, windowStart, end, state.Watermark)
 	if err != nil {
 		return err
 	}

@@ -25,8 +25,8 @@ type SyncState struct {
 
 // NeedsFullSync reports whether the cached window can be extended incrementally
 // or has to be rebuilt. A rebuild is needed when nothing is cached, when the
-// requested window starts earlier than the cached one (a year rollover), when we
-// have no watermark to sync from, or when the last full sync is older than maxAge
+// requested window starts on a different date than the cached one, when we have no
+// watermark to sync from, or when the last full sync is older than maxAge
 // — the periodic rebuild is what removes transactions deleted upstream, which an
 // updated_since sync never reports.
 func (s SyncState) NeedsFullSync(windowStart string, maxAge time.Duration, now time.Time) bool {

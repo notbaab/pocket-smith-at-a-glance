@@ -50,8 +50,8 @@ OpenAPI: https://github.com/pocketsmith/api
 |---|---|---|
 | `GET /me` | Resolve `user_id`, base currency | Startup only |
 | `GET /users/{uid}/accounts` | Account list + balances | Every poll |
-| `GET /users/{uid}/budget?roll_up=1` | Per-category budget analysis | Every poll |
-| `GET /users/{uid}/budget_summary` | Overall income vs expense header | Every poll |
+| `GET /users/{uid}/budget?roll_up=1` | Per-category budget analysis | Every poll, unless `budgets.hide` |
+| `GET /users/{uid}/budget_summary` | Overall income vs expense header | Every poll, unless `budgets.hide` |
 | `GET /accounts/{aid}/transactions?start_date=&end_date=&updated_since=` | Month-to-date and year-to-date delta, per account. `updated_since` on a normal poll; the full window on the daily rebuild | Every poll, transaction-delta accounts only |
 | `GET /users/{uid}/trend_analysis` | Historical budget actuals vs forecast | Not in v1 — see Storage |
 
@@ -90,10 +90,13 @@ The ID never changes. Refresh it only if a request 401s.
   `current_balance` across accounts — they may differ in currency. Store both; display
   the raw balance with its own currency code on per-account rows.
 - **Pagination.** List endpoints paginate via `Link` headers. Savings accounts have few
-  monthly transactions, but implement `Link: rel="next"` following anyway with a page
-  cap (20) so a busy account can't hang the poller.
+  monthly transactions, but a busy card has over a thousand a year. Follow
+  `Link: rel="next"`, and request transactions at the API's maximum `per_page` (1000;
+  the default is 30). A page cap (20) stops a runaway listing from hanging the poller;
+  reaching it with pages left **fails the poll**, because a truncated list would
+  silently produce wrong deltas.
 - **Rate limits.** Not documented as strict, but the poller is the only caller and runs
-  at most every few minutes. Manual refresh must be throttled.
+  at most a few times a day. Manual refresh must be throttled.
 - **`current_balance_exchange_rate` is returned by the account object.** Store it. It is
   the rate at fetch time and the API exposes no historical rates, so it is the only way
   to price a past balance correctly later.
@@ -134,11 +137,11 @@ YAML file, path via `-config` flag (default `./config.yaml`).
 listen: "127.0.0.1:8080"           # or an explicit LAN IP; never 0.0.0.0
 key_file: "./secrets/pocketsmith_key"
 db_path: "./data/psdash.db"
-refresh: "30m"
+refresh: "12h"
 timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 
 budgets:
-  hide: false                      # true omits the budget sections; still fetched each poll
+  hide: false                      # true omits the budget sections and stops fetching them
   hide_categories: []              # optional category IDs to omit from display
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true
@@ -422,6 +425,12 @@ configured timezone) through today, `mtd_delta` over the same window narrowed to
 first of the current month. This is correct from the first run, unlike diffing stored
 balances — and it stays correct if the service is down for a week.
 
+**The cached window** is wider than the deltas need. It starts on January 1st or on the
+first of the month six months back (`transactionLookbackMonths`), whichever is earlier,
+so that late-posting or edited transactions from recent months are still picked up after
+a new year starts. The deltas are always summed from their own start dates, never from
+the window's.
+
 **Syncing the cache.** Refetching the year on every poll is what made polls slow enough
 to time out, so a poll normally fetches only the delta:
 
@@ -437,8 +446,8 @@ to time out, so a poll normally fetches only the delta:
   it. A cached running total could not do this, which is why the cache stores rows and
   not a sum.
 - `updated_since` never reports deletions, so the window is rebuilt from scratch every
-  24 hours (`fullSyncInterval`). A year rollover — the window start moving — also forces
-  a rebuild, as does an account with no watermark yet.
+  24 hours (`fullSyncInterval`). The window start moving (at most
+  once a month) also forces a rebuild, as does an account with no watermark yet.
 
 `transaction_sync` holds one row per account: the cached window, the watermark, and when
 the window was last rebuilt.

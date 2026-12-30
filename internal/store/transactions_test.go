@@ -214,7 +214,7 @@ func TestNeedsFullSync(t *testing.T) {
 			s.FullSyncAt = now.Add(-25 * time.Hour)
 			return s
 		}(), "2026-01-01", true},
-		{"year rollover", synced, "2027-01-01", true},
+		{"window start moved", synced, "2027-01-01", true},
 		{"no watermark", func() SyncState {
 			s := synced
 			s.Watermark = ""

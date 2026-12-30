@@ -1,14 +1,14 @@
 listen: "127.0.0.1:8080"           # or an explicit LAN IP; never 0.0.0.0
 key_file: "./secrets/pocketsmith_key"
 db_path: "./data/psdash.db"
-refresh: "30m"
+refresh: "12h"
 timezone: "Pacific/Auckland"       # for month boundaries; validated at startup
 
 # Accounts are discovered automatically from PocketSmith. Hide, show, and set
 # goals for individual accounts from the dashboard UI; nothing to configure here.
 
 budgets:
-  hide: false                      # true omits the budget sections; still fetched each poll
+  hide: false                      # true omits the budget sections and stops fetching them
   hide_categories: []              # optional category IDs to omit from display
   hide_zero_forecast: true         # skip categories with no budget set
   hide_transfers: true

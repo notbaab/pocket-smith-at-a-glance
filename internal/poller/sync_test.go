@@ -26,6 +26,8 @@ type syncServer struct {
 	mu       sync.Mutex
 	txs      map[int64][]pocketsmith.Transaction
 	requests []txRequest
+
+	budgetRequests int
 }
 
 type txRequest struct {
@@ -50,9 +52,11 @@ func newSyncServer(t *testing.T) *syncServer {
 		w.Write(accounts)
 	})
 	mux.HandleFunc(fmt.Sprintf("/users/%d/budget", testUserID), func(w http.ResponseWriter, r *http.Request) {
+		s.countBudgetRequest()
 		w.Write(budget)
 	})
 	mux.HandleFunc(fmt.Sprintf("/users/%d/budget_summary", testUserID), func(w http.ResponseWriter, r *http.Request) {
+		s.countBudgetRequest()
 		w.Write(summary)
 	})
 	mux.HandleFunc("/accounts/{id}/transactions", s.handleTransactions)
@@ -95,6 +99,12 @@ func (s *syncServer) handleTransactions(w http.ResponseWriter, r *http.Request) 
 		out = append(out, tx)
 	}
 	json.NewEncoder(w).Encode(out)
+}
+
+func (s *syncServer) countBudgetRequest() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.budgetRequests++
 }
 
 func (s *syncServer) setTransactions(accountID int64, txs ...pocketsmith.Transaction) {
@@ -250,7 +260,7 @@ func TestFullSyncDropsDeletedTransactions(t *testing.T) {
 
 	// Age the last full sync past the rebuild interval.
 	if _, err := st.DB().Exec(`UPDATE transaction_sync SET full_sync_at = ? WHERE account_id = ?`,
-		time.Now().Add(-2*fullSyncInterval).UTC().Format(time.RFC3339), syncAccountID); err != nil {
+		testNow.Add(-2*fullSyncInterval).UTC().Format(time.RFC3339), syncAccountID); err != nil {
 		t.Fatalf("age full_sync_at: %v", err)
 	}
 	p.pollOnce(ctx, "manual")
@@ -301,9 +311,91 @@ func TestFirstSyncRequestsTheFullWindow(t *testing.T) {
 	if reqs[0].UpdatedSince != "" {
 		t.Errorf("first sync sent updated_since = %q, want empty", reqs[0].UpdatedSince)
 	}
-	year := strconv.Itoa(time.Now().UTC().Year())
-	if !strings.HasPrefix(reqs[0].StartDate, year) || !strings.HasSuffix(reqs[0].StartDate, "-01-01") {
-		t.Errorf("start_date = %q, want %s-01-01", reqs[0].StartDate, year)
+	if reqs[0].StartDate != "2026-01-01" {
+		t.Errorf("start_date = %q, want 2026-01-01", reqs[0].StartDate)
+	}
+}
+
+func TestHiddenBudgetIsNotFetched(t *testing.T) {
+	server := newSyncServer(t)
+	p, st := newTestPoller(t, server.URL, "test-key")
+	ctx := context.Background()
+
+	p.cfg.Budgets.Hide = true
+	p.pollOnce(ctx, "startup")
+	if server.budgetRequests != 0 {
+		t.Errorf("made %d budget requests while hidden, want 0", server.budgetRequests)
+	}
+	if reqs := server.txRequestsFor(syncAccountID); len(reqs) != 1 {
+		t.Errorf("made %d transaction requests while hidden, want 1", len(reqs))
+	}
+	snap, err := st.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if !snap.HasData || len(snap.Accounts) == 0 {
+		t.Error("a poll without budget data did not store the accounts")
+	}
+	if len(snap.Budgets) != 0 || snap.Summary != nil {
+		t.Errorf("stored budget data while hidden: %d budgets, summary %v", len(snap.Budgets), snap.Summary)
+	}
+
+	p.cfg.Budgets.Hide = false
+	p.pollOnce(ctx, "ticker")
+	if server.budgetRequests != 2 {
+		t.Errorf("made %d budget requests once shown, want 2", server.budgetRequests)
+	}
+	snap, err = st.LatestSnapshot(ctx)
+	if err != nil {
+		t.Fatalf("LatestSnapshot() error = %v", err)
+	}
+	if len(snap.Budgets) == 0 || snap.Summary == nil {
+		t.Error("budget data missing after showing it again")
+	}
+}
+
+func TestTransactionWindowStart(t *testing.T) {
+	tests := []struct{ now, want string }{
+		{"2026-12-31", "2026-01-01"},
+		{"2027-01-01", "2026-07-01"},
+		{"2027-01-31", "2026-07-01"},
+		{"2027-03-31", "2026-09-01"},
+		{"2027-06-30", "2026-12-01"},
+		{"2027-07-01", "2027-01-01"},
+	}
+	for _, tt := range tests {
+		now, err := time.Parse("2006-01-02", tt.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := transactionWindowStart(now); got != tt.want {
+			t.Errorf("transactionWindowStart(%s) = %s, want %s", tt.now, got, tt.want)
+		}
+	}
+}
+
+func TestDecemberTransactionsKeepSyncingAfterNewYear(t *testing.T) {
+	server := newSyncServer(t)
+	december := pocketsmith.Transaction{ID: 1, Date: "2026-12-20", Amount: -100, UpdatedAt: "2026-12-20T00:00:00Z"}
+	server.setTransactions(syncAccountID, december)
+	p, st := newTestPoller(t, server.URL, "test-key")
+	ctx := context.Background()
+
+	p.now = func() time.Time { return time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC) }
+	p.pollOnce(ctx, "startup")
+
+	server.setTransactions(syncAccountID, december,
+		pocketsmith.Transaction{ID: 2, Date: "2026-12-31", Amount: -30, UpdatedAt: "2027-01-02T00:00:00Z"},
+		pocketsmith.Transaction{ID: 3, Date: "2027-01-01", Amount: -7, UpdatedAt: "2027-01-02T00:00:00Z"},
+	)
+	p.now = func() time.Time { return time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC) }
+	p.pollOnce(ctx, "ticker")
+
+	if n := cachedTransactionCount(t, st, syncAccountID); n != 3 {
+		t.Errorf("cached transactions = %d, want 3 (both December charges and the January one)", n)
+	}
+	if got, _ := ytdDelta(t, st, syncAccountID); got != -700 {
+		t.Errorf("ytd_delta = %d, want -700 (December must not count towards the new year)", got)
 	}
 }
 

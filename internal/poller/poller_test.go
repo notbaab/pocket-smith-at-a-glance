@@ -19,6 +19,8 @@ import (
 
 const testUserID = 900001
 
+var testNow = time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+
 func readFixtureBytes(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile("testdata/" + name)
@@ -82,7 +84,9 @@ func newTestPoller(t *testing.T, base string, key string) (*Poller, *store.Store
 
 	client := pocketsmith.New(key, base)
 	client.SetRetryPolicy(3, time.Millisecond)
-	return New(cfg, client, st), st
+	p := New(cfg, client, st)
+	p.now = func() time.Time { return testNow }
+	return p, st
 }
 
 func countRows(t *testing.T, st *store.Store, table string) int {

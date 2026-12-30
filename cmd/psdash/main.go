@@ -77,8 +77,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Bind before the first poll so a bad address fails immediately, and so
-	// "listening" is only logged once the port is actually open.
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
